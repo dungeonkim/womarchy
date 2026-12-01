@@ -41,6 +41,14 @@ try {
     Start-Sleep -Milliseconds 800
     Check "windows->linux live" (InSession "wl-paste --no-newline") "live windows $tag"
 
+    # The guest can replace text with an unshared format. Copying the same
+    # Windows text again must restore it on Wayland.
+    InSession "printf dummy | wl-copy --type application/octet-stream >/dev/null 2>&1" | Out-Null
+    Start-Sleep -Milliseconds 400
+    Set-Clipboard -Value "live windows $tag"
+    Start-Sleep -Milliseconds 800
+    Check "repeat Windows copy" (InSession "wl-paste --no-newline") "live windows $tag"
+
     # images: a bitmap put on the Windows clipboard arrives as a PNG of the same size ...
     # (Windows Forms' clipboard needs an STA thread: Windows PowerShell 5.1 has one)
     powershell.exe -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$b = New-Object System.Drawing.Bitmap 64, 48; [System.Drawing.Graphics]::FromImage(`$b).Clear([System.Drawing.Color]::Orange); [System.Windows.Forms.Clipboard]::SetImage(`$b)"

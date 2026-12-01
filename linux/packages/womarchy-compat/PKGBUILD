@@ -18,12 +18,13 @@
 
 pkgname=womarchy-compat
 pkgver=0.4.1
-pkgrel=1
+pkgrel=3
 pkgdesc='Omarchy on WSL: bootloader/snapshot stand-ins and the womarchy WSL overlay'
 arch=(any)
 url='https://github.com/sytelus/womarchy'
 license=(MIT)
-depends=(bash jq perl pacman systemd sudo iproute2 desktop-file-utils curl womarchy-keyring)
+depends=(bash jq perl pacman systemd sudo iproute2 desktop-file-utils curl womarchy-keyring
+         fcitx5-hangul noto-fonts-cjk)
 optdepends=('omarchy: the desktop this overlay adapts'
             'womarchy-session: Hyprland session launcher and shared-memory mount'
             'mesa-utils: eglinfo, used to confirm the d3d12 GPU path')
@@ -31,6 +32,7 @@ provides=(limine limine-mkinitcpio-hook limine-snapper-sync snapper)
 conflicts=(limine limine-mkinitcpio-hook limine-snapper-sync snapper
            linux linux-omarchy linux-lts linux-zen linux-hardened)
 source=(womarchy-overlay.tar.gz)
+install=womarchy-compat.install
 sha256sums=('SKIP')
 
 package() {

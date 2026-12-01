@@ -1,0 +1,7 @@
+# Seed the installer preference before Omarchy runs its 4.5 per-user IME migration.
+post_upgrade() {
+  if [[ $(vercmp "$2" 0.4.1-2) -lt 0 ]] &&
+     grep -Eq '^XKBLAYOUT=([^,]+,)*kr(,|$)' /etc/vconsole.conf; then
+    bash /usr/lib/womarchy/wsl/keyboard-locale.sh
+  fi
+}

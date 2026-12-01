@@ -34,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Thread messages to the UI thread (posted with PostThreadMessageW, handled in run_message_loop).
 const WM_APP_CURSOR: u32 = WM_APP + 1; // a new cursor image arrived
 const WM_APP_MINIMIZE: u32 = WM_APP + 2; // Ctrl+Alt+End: minimise the desktop
+const WM_APP_TOGGLE_WINDOW: u32 = WM_APP + 3;
 
 /// One viewer window.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +43,7 @@ pub struct Surface {
     pub hwnd: isize,
     pub width: u32,
     pub height: u32,
+    window_rect: Option<RECT>,
 }
 
 fn hwnd(h: isize) -> HWND {
@@ -54,6 +56,7 @@ static SURFACES: Mutex<Vec<Surface>> = Mutex::new(Vec::new());
 static LIVE: AtomicBool = AtomicBool::new(false);
 static INPUT: Mutex<Option<mpsc::Sender<Vec<u8>>>> = Mutex::new(None);
 static PRESSED: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new()); // evdev keys held down
+static TOGGLE_ENTER_HELD: AtomicBool = AtomicBool::new(false);
 static BUTTONS: AtomicU32 = AtomicU32::new(0); // mouse buttons held down (bit per button)
 static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -63,8 +66,14 @@ static QUIT_SENT: AtomicBool = AtomicBool::new(false);
 static SPLASH_DONE: Mutex<BTreeSet<isize>> = Mutex::new(BTreeSet::new());
 static MINIMIZED: Mutex<BTreeSet<isize>> = Mutex::new(BTreeSet::new());
 /// Called (on the UI thread, debounced) after Windows' display configuration changed.
-static ON_DISPLAY_CHANGE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+#[derive(Clone, Copy, PartialEq)]
+pub enum DisplayChange {
+    Monitors,
+    ClientSize,
+}
+static ON_DISPLAY_CHANGE: OnceLock<Box<dyn Fn(DisplayChange) + Send + Sync>> = OnceLock::new();
 static DISPLAY_TIMER: AtomicUsize = AtomicUsize::new(0);
+const CLIENT_SIZE_TIMER: usize = 1;
 
 struct CursorImage {
     width: u32,
@@ -86,7 +95,7 @@ static CURSOR: Mutex<CursorState> = Mutex::new(CursorState { current: 0, hidden:
 static STAT_FRAMES: AtomicU64 = AtomicU64::new(0);
 static STAT_PIXELS: AtomicU64 = AtomicU64::new(0);
 
-pub fn on_display_change(f: Box<dyn Fn() + Send + Sync>) {
+pub fn on_display_change(f: Box<dyn Fn(DisplayChange) + Send + Sync>) {
     let _ = ON_DISPLAY_CHANGE.set(f);
 }
 
@@ -138,6 +147,7 @@ fn is_ours(h: HWND) -> bool {
 }
 
 fn release_all_keys() {
+    TOGGLE_ENTER_HELD.store(false, Ordering::SeqCst);
     let keys = std::mem::take(&mut *PRESSED.lock().unwrap());
     for k in keys {
         send(wdp::key(now_ms(), k, false));
@@ -202,7 +212,7 @@ fn app_icon(size: i32) -> HICON {
 fn create_window(i: usize, m: &wdp::Monitor, windowed: bool) -> Option<Surface> {
     let (style, ex, rect) = if windowed {
         let mut r = RECT { left: 0, top: 0, right: m.width as i32, bottom: m.height as i32 };
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
+        let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
         unsafe {
             let _ = AdjustWindowRectEx(&mut r, style, false, WINDOW_EX_STYLE(0));
         }
@@ -231,7 +241,7 @@ fn create_window(i: usize, m: &wdp::Monitor, windowed: bool) -> Option<Surface> 
         )
     };
     match h {
-        Ok(h) => Some(Surface { output_id: m.id, hwnd: h.0 as isize, width: m.width, height: m.height }),
+        Ok(h) => Some(Surface { output_id: m.id, hwnd: h.0 as isize, width: m.width, height: m.height, window_rect: None }),
         Err(e) => {
             eprintln!("[omarchy] cannot create the window for monitor {}: {}", m.id, e);
             None
@@ -253,7 +263,9 @@ pub fn reconcile_windows(monitors: &[wdp::Monitor]) {
     for (i, m) in monitors.iter().enumerate() {
         if let Some(s) = current.iter().find(|s| s.output_id == m.id) {
             unsafe {
-                let _ = SetWindowPos(hwnd(s.hwnd), None, m.x, m.y, m.width as i32, m.height as i32, SWP_NOZORDER | SWP_NOACTIVATE);
+                if is_fullscreen(hwnd(s.hwnd)) {
+                    let _ = SetWindowPos(hwnd(s.hwnd), None, m.x, m.y, m.width as i32, m.height as i32, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
             }
             next.push(Surface { width: m.width, height: m.height, ..*s });
         } else if let Some(s) = create_window(i, m, false) {
@@ -263,11 +275,29 @@ pub fn reconcile_windows(monitors: &[wdp::Monitor]) {
     *SURFACES.lock().unwrap() = next;
 }
 
+/// Use client pixels for both the guest output and the presenter's backing buffers.
+pub fn read_client_sizes(monitors: &mut [wdp::Monitor]) {
+    let mut surfaces = SURFACES.lock().unwrap();
+    for m in monitors {
+        let Some(s) = surfaces.iter_mut().find(|s| s.output_id == m.id) else { continue };
+        let h = hwnd(s.hwnd);
+        let mut rect = RECT::default();
+        unsafe {
+            if IsIconic(h).as_bool() || GetClientRect(h, &mut rect).is_err() { continue; }
+        }
+        let (w, h) = (rect.right as u32, rect.bottom as u32);
+        if (1..=wdp::MAX_DIMENSION).contains(&w) && (1..=wdp::MAX_DIMENSION).contains(&h) {
+            (m.width, m.height) = (w, h);
+            (s.width, s.height) = (w, h);
+        }
+    }
+}
+
 unsafe extern "system" fn display_settled(_: HWND, _: u32, id: usize, _: u32) {
     let _ = KillTimer(None, id);
     DISPLAY_TIMER.store(0, Ordering::SeqCst);
     if let Some(f) = ON_DISPLAY_CHANGE.get() {
-        f();
+        f(DisplayChange::Monitors);
     }
 }
 
@@ -291,6 +321,7 @@ pub fn run_message_loop() {
                 match msg.message {
                     WM_APP_CURSOR => apply_pending_cursor(),
                     WM_APP_MINIMIZE => show_all(SW_MINIMIZE),
+                    WM_APP_TOGGLE_WINDOW => toggle_window(hwnd(msg.wParam.0 as isize)),
                     _ => {}
                 }
             }
@@ -298,6 +329,45 @@ pub fn run_message_loop() {
             DispatchMessageW(&msg);
         }
     }
+}
+
+unsafe fn is_fullscreen(h: HWND) -> bool {
+    GetWindowLongW(h, GWL_STYLE) as u32 & WS_POPUP.0 != 0
+}
+
+unsafe fn toggle_window(h: HWND) {
+    let Some(surface) = surface_for(h) else { return };
+    let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+        return;
+    }
+    let (style, rect) = if is_fullscreen(h) {
+        let mut rect = info.rcWork;
+        let dx = (rect.right - rect.left) / 10;
+        let dy = (rect.bottom - rect.top) / 10;
+        rect.left += dx;
+        rect.right -= dx;
+        rect.top += dy;
+        rect.bottom -= dy;
+        let saved = surface.window_rect.filter(|r| r.left < info.rcWork.right && r.right > info.rcWork.left
+            && r.top >= info.rcWork.top && r.top < info.rcWork.bottom);
+        (WS_OVERLAPPEDWINDOW, saved.unwrap_or(rect))
+    } else {
+        if IsZoomed(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(h, &mut rect).is_ok() {
+            if let Some(s) = SURFACES.lock().unwrap().iter_mut().find(|s| s.hwnd == surface.hwnd) {
+                s.window_rect = Some(rect);
+            }
+        }
+        (WS_POPUP, info.rcMonitor)
+    };
+    SetWindowLongW(h, GWL_STYLE, (style | WS_VISIBLE).0 as i32);
+    let _ = SetWindowPos(h, None, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 pub fn post_quit() {
@@ -314,8 +384,11 @@ fn show_all(cmd: SHOW_WINDOW_CMD) {
     }
 }
 
-pub fn hide_windows() {
-    show_all(SW_HIDE);
+pub fn destroy_windows() {
+    let retired = std::mem::take(&mut *SURFACES.lock().unwrap());
+    for s in retired {
+        unsafe { let _ = DestroyWindow(hwnd(s.hwnd)); }
+    }
 }
 
 // ------------------------------------------------------------------ keyboard
@@ -363,6 +436,20 @@ unsafe extern "system" fn ll_keyboard(code: i32, wparam: WPARAM, lparam: LPARAM)
             if let Some(key) = keymap::to_evdev(kb.scanCode & 0xFF, extended, kb.vkCode) {
                 let changed = {
                     let mut pressed = PRESSED.lock().unwrap();
+                    // Consume both edges and repeats even if Alt/Super is released before Enter.
+                    if key == 28 {
+                        if TOGGLE_ENTER_HELD.load(Ordering::SeqCst) {
+                            TOGGLE_ENTER_HELD.store(down, Ordering::SeqCst);
+                            return LRESULT(1);
+                        }
+                        if down && !pressed.contains(&key) && (pressed.contains(&125) || pressed.contains(&126))
+                            && (pressed.contains(&56) || pressed.contains(&100)) {
+                            TOGGLE_ENTER_HELD.store(true, Ordering::SeqCst);
+                            let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::SeqCst), WM_APP_TOGGLE_WINDOW,
+                                WPARAM(GetForegroundWindow().0 as usize), LPARAM(0));
+                            return LRESULT(1);
+                        }
+                    }
                     // Windows auto-repeat: Hyprland does its own repeat, only forward the first press
                     if down {
                         pressed.insert(key)
@@ -402,8 +489,13 @@ unsafe fn pointer_moved(h: HWND, lparam: LPARAM) {
         },
     };
     let _ = ScreenToClient(origin_window, &mut pt);
-    let lx = (pt.x as f64).clamp(0.0, surface.width.saturating_sub(1) as f64);
-    let ly = (pt.y as f64).clamp(0.0, surface.height.saturating_sub(1) as f64);
+    // DXGI stretches the guest frame to the current client area.
+    let mut client = RECT::default();
+    if GetClientRect(origin_window, &mut client).is_err() || client.right <= 0 || client.bottom <= 0 {
+        return;
+    }
+    let lx = (pt.x as f64 * surface.width as f64 / client.right as f64).clamp(0.0, surface.width.saturating_sub(1) as f64);
+    let ly = (pt.y as f64 * surface.height as f64 / client.bottom as f64).clamp(0.0, surface.height.saturating_sub(1) as f64);
     send(wdp::pointer_abs_frame(now_ms(), surface.output_id, lx, ly));
 }
 
@@ -498,10 +590,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_SIZE => {
             match wparam.0 as u32 {
                 SIZE_MINIMIZED => set_visible(h, false),
-                SIZE_RESTORED | SIZE_MAXIMIZED => set_visible(h, true),
+                SIZE_RESTORED | SIZE_MAXIMIZED => {
+                    set_visible(h, true);
+                    SetTimer(Some(h), CLIENT_SIZE_TIMER, 120, None);
+                }
                 _ => {}
             }
             DefWindowProcW(h, msg, wparam, lparam)
+        }
+        WM_TIMER if wparam.0 == CLIENT_SIZE_TIMER => {
+            let _ = KillTimer(Some(h), CLIENT_SIZE_TIMER);
+            if let Some(f) = ON_DISPLAY_CHANGE.get() {
+                f(DisplayChange::ClientSize);
+            }
+            LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_DISPLAYCHANGE => {

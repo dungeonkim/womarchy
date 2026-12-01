@@ -7,7 +7,7 @@ ok() { printf 'PASS  %s\n' "$*"; }; no() { printf 'FAIL  %s\n' "$*"; }
 t() { local d=$1; shift; if "$@"; then ok "$d"; else no "$d"; fi; }
 
 echo "== apply-system plan (loud parser)"
-t "--list works on the 4.0.4 tree" bash -c 'womarchy-apply-system --list >/dev/null'
+t "--list works on the installed Omarchy tree" bash -c 'womarchy-apply-system --list >/dev/null'
 mkdir -p /tmp/inst/config /tmp/inst/post-install
 printf 'run_logged "$OMARCHY_INSTALL/config/a.sh"\nsource "$OMARCHY_INSTALL/config/b.sh"\n' >/tmp/inst/config/all.sh
 out=$(OMARCHY_INSTALL=/tmp/inst womarchy-apply-system --list 2>&1); rc=$?
@@ -16,6 +16,9 @@ grep -q 'cannot classify' <<<"$out" && ok "message: $(grep -m1 cannot <<<"$out")
 
 echo "== keyboard-locale"
 kl() { env "$@" bash $W/keyboard-locale.sh; }
+kl WOMARCHY_XKB_LAYOUT=kr WOMARCHY_LOCALE=en_US.UTF-8 >/dev/null 2>&1
+t "Right Alt produces Hangul on the Korean layout" grep -qx 'XKBOPTIONS=korean:ralt_hangul' /etc/vconsole.conf
+t "Korean OOBE seeds the Fcitx Hangul engine" grep -qx 'INPUT_METHOD=hangul' /etc/omarchy/input-method
 kl WOMARCHY_XKB_LAYOUT=us,ru WOMARCHY_XKB_VARIANT= WOMARCHY_LOCALE=en_US.UTF-8 >/dev/null 2>&1
 t "us,ru -> toggle option" grep -qx 'XKBOPTIONS=grp:alt_shift_toggle' /etc/vconsole.conf
 t "us,ru -> XKBLAYOUT" grep -qx 'XKBLAYOUT=us,ru' /etc/vconsole.conf

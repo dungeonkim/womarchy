@@ -198,9 +198,9 @@ conf=$WORK/pacman.conf
   echo "[womarchy]"
   echo "SigLevel = $womarchy_siglevel"
   echo "Server = file://$STAGE_REPO"
-  for r in core extra multilib; do printf '\n[%s]\nServer = %s\n' "$r" "$ARCH_MIRROR"; done
   printf '\n[omarchy]\n'
   for s in "${OMARCHY_SERVERS[@]}"; do echo "Server = $s"; done
+  for r in core extra multilib; do printf '\n[%s]\nServer = %s\n' "$r" "$ARCH_MIRROR"; done
 } >"$conf"
 
 # Omarchy's pacman guard hook only lets `omarchy update` do system upgrades.
@@ -215,6 +215,8 @@ nice -n 10 pacstrap -C "$conf" -c -G -M "$ROOTFS" \
 
 omarchy_version=$(pacman -r "$ROOTFS" -Q omarchy | awk '{print $2}')
 omarchy_version=${omarchy_version%-*}
+(( $(vercmp "$omarchy_version" 4.5.0) >= 0 )) ||
+  die "Omarchy $omarchy_version predates the 4.5 input-method installer; check the stable mirror"
 base_list=$ROOTFS/usr/share/omarchy/install/omarchy-base.packages
 [[ -f $base_list ]] || die "missing $base_list"
 drop=("${DROP[@]}")
@@ -275,8 +277,13 @@ first_repo=$(grep -m1 -E '^\[[A-Za-z0-9_-]+\]' <(grep -v '^\[options\]' "$ROOTFS
 [[ -L $ROOTFS/etc/systemd/system/NetworkManager.service || ! -f $ROOTFS/usr/lib/systemd/system/NetworkManager.service ]] ||
   die "NetworkManager not masked"
 installed=$(pacman -r "$ROOTFS" -Qq)
-for p in omarchy omarchy-settings womarchy-compat mesa vulkan-dzn pipewire-pulse wireplumber; do
+for p in omarchy omarchy-settings womarchy-compat mesa vulkan-dzn pipewire-pulse wireplumber fcitx5-hangul noto-fonts-cjk; do
   grep -qx "$p" <<<"$installed" || die "package $p not installed"
+done
+# Catch an older signed WSL Mesa built against a different snapshot before packing it.
+for driver in "$ROOTFS"/usr/lib/libgallium-*.so; do
+  deps=$(arch-chroot "$ROOTFS" ldd "${driver#"$ROOTFS"}") || die "cannot check Mesa dependencies"
+  [[ $deps != *"not found"* ]] || die "Mesa cannot load on this snapshot: $deps"
 done
 for p in limine snapper linux; do
   if grep -qx "$p" <<<"$installed"; then die "$p must not be installed"; fi

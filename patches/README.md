@@ -16,7 +16,7 @@ Arch packages.
 | [0003](hyprland/0003-pointer-CPU-cursor-buffers-without-dmabuf.patch) pointer: CPU cursor buffers | Hardware-cursor path with shm buffers. | aquamarine 0001 |
 | [0004](hyprland/0004-protocols-screen-capture-without-linux-dmabuf.patch) protocols: screen capture without linux-dmabuf | Fixes a null dereference: any screenshot crashed a compositor without linux-dmabuf. | — |
 | [0005](hyprland/0005-input-absolute-pointer-motion-relative-to-the-backen.patch) input: absolute motion per output | Absolute pointer positions map onto the output they refer to, not the whole layout (nested/remote backends with several outputs). | — |
-| **Mesa** (26.2.3) | | |
+| **Mesa** (26.2.5) | | |
 | [0001](mesa/0001-d3d12-reclaim-outside-pb-manager-locks.patch) d3d12: reclaim outside pb manager locks | Fixes a self-deadlock on the first text texture upload. | — |
 | [0002](mesa/0002-d3d12-write-back-upload-heaps-on-wsl.patch) d3d12: write-back upload heaps on WSL | CPU writes to write-combine heaps run at ~9 MB/s on WSL 3.0.1; texture uploads were 500x slower. `D3D12_UPLOAD_WRITE_BACK=0` turns it off. | — |
 

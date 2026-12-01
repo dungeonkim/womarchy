@@ -4,8 +4,8 @@
 //! womarchy-clipd listens on the compositor's vsock port + 1 with its own session token. We prove the
 //! token's first half (CLIP_HELLO), it proves the second (CLIP_WELCOME); only then does anything cross:
 //! CLIP_TEXT (UTF-8, LF line endings), or CLIP_IMAGE (PNG) when the clipboard holds an image and no
-//! text, whenever either side's clipboard changes. Both ends remember the last content they synced, so
-//! a change never echoes back. Content a password manager marks as secret is never sent.
+//! text, whenever either side's clipboard changes. Each end filters its own writes.
+//! Content a password manager marks as secret is never sent.
 //!
 //! Threads: the UI thread owns the clipboard window (change notifications, reading and writing the
 //! clipboard); the connection thread does all socket I/O and the image conversions (PNG <-> CF_DIB,
@@ -14,7 +14,6 @@
 use crate::clipimage::{dib_from_png, is_png, png_from_dib};
 use crate::net::Conn;
 use crate::wdp;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::thread;
@@ -48,23 +47,9 @@ enum Incoming {
     Image { png: Vec<u8>, dib: Option<Vec<u8>> },
 }
 
-/// The last content synced in either direction (images by hash), so nothing is sent twice or echoed.
-#[derive(PartialEq)]
-enum Synced {
-    Text(String),
-    Image(u64),
-}
-
 static HWND_CLIP: AtomicIsize = AtomicIsize::new(0);
 static OUTBOX: Mutex<Option<mpsc::Sender<Outgoing>>> = Mutex::new(None); // Windows -> Linux, to the connection thread
-static LAST: Mutex<Option<Synced>> = Mutex::new(None);
 static PENDING: Mutex<Option<Incoming>> = Mutex::new(None); // Linux -> Windows, waiting for the UI thread
-
-fn hash(bytes: &[u8]) -> u64 {
-    let mut h = DefaultHasher::new();
-    bytes.hash(&mut h);
-    h.finish()
-}
 
 /// The registered clipboard format browsers, Office and the Snipping Tool use for PNG data.
 fn png_format() -> u32 {
@@ -128,7 +113,6 @@ pub fn start(vm: windows::core::GUID, port: u32, token: [u8; wdp::TOKEN_BYTES]) 
             // clipd has forgotten what it had)
             let (tx, rx) = mpsc::channel::<Outgoing>();
             *OUTBOX.lock().unwrap() = Some(tx);
-            *LAST.lock().unwrap() = None;
             if let Some(clip) = read_clipboard() {
                 offer(clip);
             }
@@ -192,33 +176,20 @@ fn connect(vm: windows::core::GUID, port: u32, token: &[u8; wdp::TOKEN_BYTES]) -
     None
 }
 
-/// Send Windows clipboard content to Linux unless it is what we last synced.
+/// A new Windows copy may restore content after an unshared Wayland selection.
+/// Our own writes are already filtered by clipboard owner in wndproc.
 fn offer(clip: Outgoing) {
-    let (clip, synced) = match clip {
+    let clip = match clip {
         Outgoing::Text(text) => {
             let text = text.replace("\r\n", "\n");
             if text.len() > wdp::MAX_CLIP_TEXT {
                 return;
             }
-            (Outgoing::Text(text.clone()), Synced::Text(text))
+            Outgoing::Text(text)
         }
-        Outgoing::Png(png) if png.len() <= wdp::MAX_CLIP_IMAGE => {
-            let h = hash(&png);
-            (Outgoing::Png(png), Synced::Image(h))
-        }
-        Outgoing::Dib(dib) => {
-            let h = hash(&dib);
-            (Outgoing::Dib(dib), Synced::Image(h))
-        }
-        Outgoing::Png(_) => return, // too big
+        Outgoing::Png(ref png) if png.len() > wdp::MAX_CLIP_IMAGE => return,
+        other => other,
     };
-    {
-        let mut last = LAST.lock().unwrap();
-        if last.as_ref() == Some(&synced) {
-            return;
-        }
-        *last = Some(synced);
-    }
     if let Some(tx) = OUTBOX.lock().unwrap().as_ref() {
         let _ = tx.send(clip);
     }
@@ -258,10 +229,14 @@ unsafe fn clipboard_bytes(format: u32) -> Option<Vec<u8>> {
 /// Text if there is any (as most programs expect), else a PNG, else a bitmap.
 fn read_clipboard() -> Option<Outgoing> {
     unsafe {
+        if !open_clipboard(None) {
+            return None;
+        }
         let text = IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok();
         let png = IsClipboardFormatAvailable(png_format()).is_ok();
         let dib = IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok();
-        if !(text || png || dib) || sensitive() || !open_clipboard(None) {
+        if !(text || png || dib) || sensitive() {
+            let _ = CloseClipboard();
             return None;
         }
         let out = if text {
@@ -325,7 +300,7 @@ fn write_clipboard(hwnd: HWND, clip: &Incoming) -> bool {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_CLIPBOARDUPDATE => {
-            // our own write_clipboard lands here too; LAST already holds that content
+            // Our own write_clipboard lands here too.
             if GetClipboardOwner().ok() != Some(hwnd) {
                 if let Some(clip) = read_clipboard() {
                     offer(clip);
@@ -336,11 +311,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_CLIP_SET => {
             let clip = PENDING.lock().unwrap().take();
             if let Some(clip) = clip {
-                if write_clipboard(hwnd, &clip) {
-                    *LAST.lock().unwrap() = Some(match clip {
-                        Incoming::Text(text) => Synced::Text(text),
-                        Incoming::Image { png, .. } => Synced::Image(hash(&png)),
-                    });
+                if !write_clipboard(hwnd, &clip) {
+                    eprintln!("[omarchy] clipboard: could not set the Windows clipboard");
                 }
             }
             LRESULT(0)

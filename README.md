@@ -11,6 +11,12 @@ prompt back.
 
 ![Demo: typing omarchy in Windows Terminal opens the Omarchy desktop: fastfetch on an NVIDIA GPU, tiling windows with btop, Omarchy's menu, the theme gallery switching themes live, and OpenGL gears with a Vulkan cube running through Direct3D 12](docs/img/demo.gif)
 
+## 이 포크에서 달라진 점
+
+이 포크는 Omarchy 4.5에서 동작하도록 WSL용 Mesa를 업데이트했습니다. Windows 뷰어는 창 크기에 맞춰 데스크톱 해상도를 바꾸고, 첫 설정이 끝나면 데스크톱을 엽니다. 한국어 키보드를 선택하면 한글 입력기와 글꼴이 함께 설치됩니다. 오른쪽 Shift는 일반 Shift로, 오른쪽 Alt는 한/영 전환 키로 사용할 수 있습니다.
+
+아래 PowerShell 설치 명령은 원본 프로젝트의 릴리스를 설치합니다. 이 포크의 변경 사항을 사용하려면 Windows 실행기와 WSL 패키지를 이 소스에서 빌드하세요. [빌드 및 기존 WSL 업데이트 방법](docs/DEVELOPMENT.md#trying-a-change-quickly)
+
 ## Highlights
 
 - 🖥️ **Every monitor, full screen.** Each monitor gets its native resolution and the scale Windows uses for it (mixed DPI is fine). Plug in or rearrange monitors while it runs. Tested on three 4K monitors.
@@ -45,6 +51,9 @@ The installer explains what it will do and asks before changing anything. It the
 |---|---|
 | Start the desktop | **Omarchy** in the Start menu, or `omarchy` in a terminal |
 | Back to Windows | Log out (Super+Escape opens the system menu), or **Ctrl+Alt+End** to minimise |
+| 창 모드 ↔ 전체 화면 | **Super+Alt+Enter**로 전환합니다. `omarchy --windowed 1280x720`으로 창에서 시작할 수 있고, 창 크기를 바꾸거나 최대화하면 Linux 데스크톱 해상도도 창 안쪽 크기에 맞춰집니다. |
+| 한영 전환 | 설치 시 한국어 키보드(`kr`)를 선택하면 **오른쪽 Alt** 또는 **한/영**으로 전환합니다. |
+| Windows ↔ Omarchy 복사·붙여넣기 | Windows에서는 **Ctrl+C / Ctrl+V**, Omarchy에서는 **Super+C / Super+V**를 사용합니다. 터미널에서는 **Ctrl+Shift+C / Ctrl+Shift+V**도 사용할 수 있습니다. |
 | Omarchy's menu / keyboard shortcuts | Super+Space / Super+K |
 | Update Omarchy | `omarchy update` (or "Update System" inside the desktop) |
 | Undo the last update | `omarchy rollback` |

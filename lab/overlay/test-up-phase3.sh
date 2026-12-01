@@ -41,7 +41,7 @@ echo "omarchy update rc=$rc"
 tr -d '\033' </root/update.out | sed 's/\[J//g' | grep -aE "Packages \(|upgrading|installing|womarchy|error|warning|conflict|went wrong|WARNING|Reboot|populat|key" | grep -avE "downloading|^\]3008" | cut -c1-150 | head -30
 echo "== after"
 pacman -Q womarchy-compat womarchy-keyring
-awk '/^\[womarchy\]/{f=1} f&&/^(SigLevel|Server)/{print} /^\[core\]/{f=0}' /etc/pacman.conf
+awk '/^\[/{f=($0=="[womarchy]")} f&&/^(SigLevel|Server)/{print}' /etc/pacman.conf
 echo "T key after: $(gpg --homedir /etc/pacman.d/gnupg --batch --with-colons --list-keys "$K" 2>/dev/null | awk -F: '$1=="pub"{print "validity " $2}')"
 echo "rollback points: $(ls /var/lib/womarchy/rollback | paste -sd' ')"
 echo "system: $(systemctl is-system-running)"

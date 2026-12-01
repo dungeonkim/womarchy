@@ -52,6 +52,46 @@ The lite image leaves out Omarchy's large preinstalled apps (LibreOffice, OBS, .
 
 ## Trying a change quickly
 
+### 기존 WSL을 로컬 빌드로 4.5에 올리기
+
+4.0.4에서 4.5로 업데이트할 때는 WSL용 Mesa와 LLVM이 같은 pacman 트랜잭션에서 교체되어야 합니다. 서명된 정식 저장소에 새 패키지가 올라간 뒤에는 Windows에서 `omarchy update`를 실행하면 됩니다. 공개 전의 빌드를 시험하려면 다음 절차로 해당 배포판 전용 저장소를 준비합니다.
+
+Omarchy의 WSL 셸에서 이 체크아웃의 루트로 이동하세요. 아래 명령은 `out/packages`에 직접 빌드한 Mesa 계열 패키지, `womarchy-compat`, `womarchy-session`이 들어 있다고 가정합니다. 기존 설치를 통째로 백업하려면 먼저 Windows에서 `omarchy backup`을 실행합니다.
+
+```bash
+sudo bash -s -- "$PWD/out/packages" <<'SH'
+set -euo pipefail
+stage=$(mktemp -d /var/lib/womarchy/local-update-XXXXXX)
+chmod 0755 "$stage"
+cp -a /var/lib/womarchy/repo/. "$stage/"
+cd "$stage"
+export GNUPGHOME=/etc/pacman.d/gnupg
+packages=()
+for path in "$1"/*.pkg.tar.zst; do
+  name=${path##*/}
+  install -m 0644 "$path" "$name"
+  gpg --batch --yes --detach-sign "$name"
+  packages+=("$name")
+done
+repo-add --sign womarchy.db.tar.gz "${packages[@]}"
+previous=$(sed -n 's/^WOMARCHY_REPO_URL=//p' /etc/womarchy/config | tail -1)
+printf 'Previous feed: %s\n' "$previous"
+WOMARCHY_REPO_URL="file://$stage" womarchy-apply-system --reassert
+pacman -Syy
+pacman-key --verify /var/lib/pacman/sync/womarchy.db.sig /var/lib/pacman/sync/womarchy.db
+SH
+```
+
+Windows 터미널에서 `omarchy update`를 실행한 뒤 WSL에서 `pacman -Q omarchy mesa llvm-libs`로 버전을 확인합니다. 업데이트가 끝나면 아래 명령의 URL을 위에서 출력한 기존 주소로 지정해 다음 업데이트도 받을 수 있게 합니다. Windows 뷰어는 이 체크아웃에서 빌드한 `windows/omarchy/target/release/omarchy.exe`로 실행합니다.
+
+```bash
+sudo WOMARCHY_REPO_URL=https://github.com/sytelus/womarchy/releases/download/packages womarchy-apply-system --reassert
+sudo pacman -Syy
+sudo pacman-key --verify /var/lib/pacman/sync/womarchy.db.sig /var/lib/pacman/sync/womarchy.db
+```
+
+### Testing individual packages
+
 Install the new packages into a test distro, then start it with the dev build:
 ```
 wsl -d omarchy-test -u root -- pacman -U --noconfirm /mnt/<repo>/out/repo/<package>.pkg.tar.zst

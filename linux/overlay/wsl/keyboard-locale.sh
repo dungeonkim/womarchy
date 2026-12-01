@@ -55,6 +55,9 @@ keyboard() {
   else
     options=$(current XKBOPTIONS)
   fi
+  if [[ ,$layouts, == *,kr,* && -z ${WOMARCHY_XKB_OPTIONS+x} && ,$options, != *,korean:ralt_* ]]; then
+    options=${options:+$options,}korean:ralt_hangul
+  fi
   IFS=, read -r -a O <<<"$options"
 
   [[ -r $LST ]] || warn "$LST not found; layout names not validated"
@@ -81,7 +84,13 @@ keyboard() {
     [[ $options ]] && echo "XKBOPTIONS=$options"
     true
   } >/etc/vconsole.conf.womarchy && chmod 0644 /etc/vconsole.conf.womarchy &&
-    mv -f /etc/vconsole.conf.womarchy /etc/vconsole.conf
+    mv -f /etc/vconsole.conf.womarchy /etc/vconsole.conf || return 1
+
+  # Omarchy 4.5 seeds Fcitx during user finalization from this installer preference.
+  local selection=/etc/omarchy/input-method
+  if [[ ,$layouts, == *,kr,* && ! -e $selection ]]; then
+    install -d -m 0755 /etc/omarchy && printf 'INPUT_METHOD=hangul\n' >"$selection"
+  fi
 }
 
 locale_setup() {

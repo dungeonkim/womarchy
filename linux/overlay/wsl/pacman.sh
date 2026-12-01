@@ -89,7 +89,7 @@ WARN
   fi
 fi
 
-# --- [womarchy] block, rebuilt before [core] ---------------------------------------------
+# --- [womarchy] block, rebuilt before the first package repository ----------------------
 tmp=$(mktemp "$CONF.womarchy.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 awk -v hosted="$HOSTED" -v local_dir="$REPO_DIR" -v siglevel="$siglevel" '
@@ -97,7 +97,8 @@ awk -v hosted="$HOSTED" -v local_dir="$REPO_DIR" -v siglevel="$siglevel" '
   /^\[womarchy\][[:space:]]*$/ { skip = 1; next }   # previous block, up to the next section
   /^\[/ { skip = 0 }
   skip { next }
-  !placed && /^\[core\][[:space:]]*$/ {
+  /^\[core\][[:space:]]*$/ { core = 1 }
+  !placed && /^\[/ && !/^\[options\]/ {
     print "# womarchy repo (managed by womarchy-compat): must stay before [core] so its packages win"
     print "[womarchy]"
     print "SigLevel = " siglevel
@@ -107,20 +108,20 @@ awk -v hosted="$HOSTED" -v local_dir="$REPO_DIR" -v siglevel="$siglevel" '
     placed = 1
   }
   { print }
-  END { exit !placed }
+  END { exit !(core && placed) }
 ' "$CONF" >"$tmp" || fail "no [core] section in $CONF: cannot place [womarchy] before it"
 
 first=$(grep -v '^\[options\]' "$tmp" | grep -m1 -E '^\[[A-Za-z0-9_-]+\]' || true)
 [[ $first == "[womarchy]" ]] || fail "[womarchy] would not be the first repository (first is '$first')"
 install -m 0644 "$tmp" "$CONF"
 
-# A [womarchy] database cached from before signatures were required has no .sig. pacman would print
-# "womarchy: missing required signature" for it (harmlessly, before downloading the signed one) on
-# the next sync: drop it, so that sync simply downloads.
+# A repository switch can leave the previous signature beside the new DB. Invalidate
+# the cached pair together so the next sync fetches and verifies both from the mirror.
 if [[ $siglevel == "$SIGNED_SIGLEVEL" ]]; then
-  for db in womarchy.db womarchy.files; do
-    if [[ -f /var/lib/pacman/sync/$db && ! -f /var/lib/pacman/sync/$db.sig ]]; then
-      rm -f "/var/lib/pacman/sync/$db"
+  for db in /var/lib/pacman/sync/womarchy.{db,files}; do
+    if [[ -e $db || -e $db.sig ]] && ! pacman-key --verify "$db.sig" "$db" >/dev/null 2>&1; then
+      echo "womarchy: clearing invalid sync cache for ${db##*/}; the next sync will fetch a signed copy" >&2
+      rm -f "$db" "$db.sig"
     fi
   done
 fi

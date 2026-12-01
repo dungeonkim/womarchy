@@ -4,12 +4,16 @@
 const VK_PAUSE: u32 = 0x13;
 const VK_NUMLOCK: u32 = 0x90;
 const VK_SNAPSHOT: u32 = 0x2C;
+const VK_RSHIFT: u32 = 0xA1;
+const VK_HANGUL: u32 = 0x15;
 
 pub fn to_evdev(scancode: u32, extended: bool, vk: u32) -> Option<u32> {
     match vk {
         VK_PAUSE => return Some(119),    // KEY_PAUSE (arrives as E1 1D 45)
         VK_NUMLOCK => return Some(69),   // KEY_NUMLOCK (reported with the extended flag)
         VK_SNAPSHOT => return Some(99),  // KEY_SYSRQ / Print
+        VK_RSHIFT => return Some(54),    // Windows can also mark scan 0x36 as extended.
+        VK_HANGUL => return Some(122),   // Korean IME may report the physical Right Alt as Hangul.
         _ => {}
     }
 
@@ -91,3 +95,19 @@ pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
 pub const BTN_SIDE: u32 = 0x113;
 pub const BTN_EXTRA: u32 = 0x114;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_modifier_variants_reach_the_guest() {
+        for extended in [false, true] {
+            assert_eq!(to_evdev(0x36, extended, VK_RSHIFT), Some(54));
+            assert_eq!(to_evdev(0x38, extended, VK_HANGUL), Some(122));
+        }
+        assert_eq!(to_evdev(0x2a, false, 0xa0), Some(42));
+        assert_eq!(to_evdev(0x38, true, 0xa5), Some(100));
+        assert_eq!(to_evdev(0x38, false, 0xa4), Some(56));
+    }
+}

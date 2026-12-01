@@ -37,7 +37,7 @@ jobs:
   build:
     if: inputs.packages != ''
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    container: archlinux:base-devel-20261025.0.616225
     timeout-minutes: 300
     steps:
       - name: Use Omarchy's package snapshot
@@ -45,7 +45,7 @@ jobs:
           echo "Server = $SNAPSHOT_MIRROR" > /etc/pacman.d/mirrorlist
           pacman-key --init
           pacman-key --populate archlinux
-          # the container image is newer than the snapshot: move everything to the snapshot
+          # Start before the OpenSSL package split, then sync the entire container to stable.
           pacman -Syyuu --noconfirm git sudo
 
       - uses: actions/checkout@v7

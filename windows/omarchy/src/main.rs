@@ -28,6 +28,7 @@ mod viewer;
 mod wdp;
 
 use std::io::{BufRead, BufReader};
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -44,7 +45,7 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowThreadProcessId, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW,
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, SetForegroundWindow, ShowWindow, ShowWindowAsync, SW_HIDE, SW_RESTORE, SW_SHOW,
 };
 
 /// womarchy-session's exit status when the distro's first-run setup has not run yet.
@@ -77,7 +78,9 @@ fn usage() -> ! {
     println!("       omarchy rollback [--list] [--to POINT] [--yes]   undo the package changes of the last update");
     println!("       omarchy backup [--to DIR]                        save the whole distro to one file (newest kept)");
     println!("       omarchy restore [FILE] [--yes]                   replace the distro with a backup");
-    println!("development: --windowed WxH [--monitors N] [--scale S], --session PATH, --port N, --stats,");
+    println!("       omarchy --windowed WxH                            start in a resizable window (e.g. 1280x720)");
+    println!("Super+Alt+Enter toggles the focused viewer window between windowed and full screen.");
+    println!("development: --monitors N, --scale S, --session PATH, --port N, --stats,");
     println!("             --dump-frame FILE [--dump-after FRAMES], --input-script FILE [--shot-dir DIR]");
     println!("Ctrl+Alt+End minimises the desktop. OMARCHY_DISTRO sets the default distro name (Omarchy).");
     println!("omarchy --version prints this program's version.");
@@ -258,29 +261,31 @@ fn kill_with_us(child: &std::process::Child) {
     }
 }
 
-/// One desktop per distro: if it is already running (e.g. minimised with Ctrl+Alt+End), bring its
-/// windows back instead of starting a second session, which would replace the first.
-fn already_running(distro: &str) -> bool {
+/// The named object's lifetime, rather than mutex ownership, marks a viewer as running.
+fn claim_viewer(distro: &str) -> windows::core::Result<Option<OwnedHandle>> {
     unsafe {
         let name = HSTRING::from(format!("Local\\omarchy-viewer-{}", distro.to_ascii_lowercase()));
-        let mutex = CreateMutexW(None, true, &name);
-        if mutex.is_err() || GetLastError() != ERROR_ALREADY_EXISTS {
-            std::mem::forget(mutex); // held until we exit
-            return false;
-        }
+        let handle = CreateMutexW(None, false, &name)?;
+        let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+        let mutex = OwnedHandle::from_raw_handle(handle.0);
+        Ok((!exists).then_some(mutex))
+    }
+}
+
+fn restore_viewer() {
+    unsafe {
         unsafe extern "system" fn restore(h: HWND, _: LPARAM) -> BOOL {
             let mut class = [0u16; 32];
             let n = GetClassNameW(h, &mut class) as usize;
             let mut pid = 0u32;
             GetWindowThreadProcessId(h, Some(&mut pid));
             if String::from_utf16_lossy(&class[..n]) == "OmarchyViewer" && pid != GetCurrentProcessId() {
-                let _ = ShowWindow(h, SW_RESTORE);
+                let _ = ShowWindowAsync(h, SW_RESTORE);
                 let _ = SetForegroundWindow(h);
             }
             BOOL(1)
         }
         let _ = EnumWindows(Some(restore), LPARAM(0));
-        true
     }
 }
 
@@ -336,15 +341,30 @@ fn watch_display_changes(args: &Args, current: Arc<Mutex<Vec<wdp::Monitor>>>) {
     });
 
     let max = args.max_monitors;
-    viewer::on_display_change(Box::new(move || {
+    let windowed = args.windowed.is_some();
+    viewer::on_display_change(Box::new(move |change| {
         let mut cur = current.lock().unwrap();
-        let mut now = monitors::keep_ids(&cur, monitors::enumerate());
-        now.truncate(max.unwrap_or(wdp::MAX_MONITORS).clamp(1, wdp::MAX_MONITORS));
-        if now.is_empty() || *cur == now {
+        let mut now = if change == viewer::DisplayChange::Monitors && !windowed {
+            let mut physical = monitors::keep_ids(&cur, monitors::enumerate());
+            physical.truncate(max.unwrap_or(wdp::MAX_MONITORS).clamp(1, wdp::MAX_MONITORS));
+            if physical.is_empty() { return; }
+            viewer::reconcile_windows(&physical);
+            physical
+        } else {
+            cur.clone()
+        };
+        viewer::read_client_sizes(&mut now);
+        if windowed {
+            let mut x = 0;
+            for m in &mut now {
+                m.x = x;
+                x += m.width as i32;
+            }
+        }
+        if *cur == now {
             return;
         }
         eprintln!("[omarchy] display layout changed: {}", monitors::to_env(&now));
-        viewer::reconcile_windows(&now);
         viewer::send(wdp::monitors(&now)); // dropped if not connected yet; the connect step sends `current`
         let _ = tx.send(monitors::to_env(&now));
         *cur = now;
@@ -417,10 +437,15 @@ fn main() {
     if !install::distro_exists(&args.distro) {
         fail(hidden_console, &format!("the {} WSL distro is not installed. Run:  omarchy install", args.distro));
     }
-    if already_running(&args.distro) {
-        eprintln!("omarchy: the desktop is already running; switched to it");
-        std::process::exit(0);
-    }
+    let viewer_claim = match claim_viewer(&args.distro) {
+        Ok(Some(claim)) => claim,
+        Ok(None) => {
+            restore_viewer();
+            eprintln!("omarchy: the desktop is already running; switched to it");
+            return;
+        }
+        Err(e) => fail(hidden_console, &format!("could not reserve the viewer for {}: {}", args.distro, e)),
+    };
     if hidden_console {
         set_console_visible(false);
     }
@@ -438,9 +463,7 @@ fn main() {
     viewer::create_windows(&mons, args.windowed.is_some());
     viewer::start_keyboard_hook();
     clip::init();
-    if args.windowed.is_none() {
-        watch_display_changes(&args, current.clone());
-    }
+    watch_display_changes(&args, current.clone());
 
     // --- start the session inside WSL; its secrets travel via WSLENV, never on a command line
     let wslenv = std::env::var("WSLENV").unwrap_or_default();
@@ -539,7 +562,7 @@ fn main() {
     let rc = exit_code.load(Ordering::SeqCst);
     if rc == SESSION_NEEDS_SETUP && needs_setup.load(Ordering::SeqCst) {
         // freshly installed distro: run its first-run setup here in the console, then start over
-        viewer::hide_windows();
+        viewer::destroy_windows();
         set_console_visible(true);
         if !install::run_setup(&args.distro) {
             pause();
@@ -551,7 +574,12 @@ fn main() {
         if hidden_console {
             again.env("OMARCHY_OWN_CONSOLE", "1");
         }
+        // Keep the claim throughout setup, then let the replacement own the desktop.
+        drop(viewer_claim);
         let status = again.status();
+        if let Err(e) = &status {
+            fail(hidden_console, &format!("could not restart the desktop after setup: {}", e));
+        }
         std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
     }
     if let Some(e) = error.lock().unwrap().take() {
@@ -563,4 +591,18 @@ fn main() {
         pause();
     }
     std::process::exit(rc);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::claim_viewer;
+
+    #[test]
+    fn setup_relaunch_can_claim_viewer_while_parent_still_runs() {
+        let distro = format!("test-oobe-{}", std::process::id());
+        let parent = claim_viewer(&distro).unwrap().unwrap();
+        assert!(claim_viewer(&distro).unwrap().is_none());
+        drop(parent);
+        assert!(claim_viewer(&distro).unwrap().is_some());
+    }
 }

@@ -21,7 +21,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    container: archlinux:base
+    container: archlinux:base-20261025.0.616225
     outputs:
       checked: ${{ steps.seen.outputs.cache-hit != 'true' }}
       report: ${{ steps.install.outputs.report }}

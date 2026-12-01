@@ -80,7 +80,7 @@ def run(cmd, data=None, capture=True):
     """Run a wl-clipboard command; None if it failed or hung (an app holding the selection can freeze)."""
     out = subprocess.PIPE if capture else subprocess.DEVNULL
     try:
-        return subprocess.run(cmd, input=data, stdout=out, stderr=out, timeout=5)
+        return subprocess.run(cmd, input=data, stdout=out, stderr=subprocess.DEVNULL, timeout=5)
     except (OSError, subprocess.TimeoutExpired) as e:
         log(f"{cmd[0]}: {e}")
         return None
@@ -111,7 +111,8 @@ def set_wayland_clip(kind, data):
     # wl-copy forks a server that owns the selection until something else is copied; that server keeps
     # any output pipes open, so capturing its output would wait for it (the timeout) on every copy
     mime = "text/plain;charset=utf-8" if kind == CLIP_TEXT else "image/png"
-    run(["wl-copy", "--type", mime], data, capture=False)
+    result = run(["wl-copy", "--type", mime], data, capture=False)
+    return result is not None and result.returncode == 0
 
 
 def main():
@@ -133,11 +134,11 @@ def main():
         return 1
     server.listen(1)
     # one line per clipboard change (the command's output); the text itself is fetched with wl-paste
-    watch = subprocess.Popen(["wl-paste", "--watch", "echo"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    watch = subprocess.Popen(["wl-paste", "--watch", "echo"], stdout=subprocess.PIPE, bufsize=0)
     log(f"listening on vsock port {port}")
 
     client = None
-    last = None  # last (kind, bytes) synced in either direction
+    last_write = None  # suppress the change notification from our own wl-copy
     while True:
         fds = [server, watch.stdout] + ([client] if client else [])
         ready, _, _ = select.select(fds, [], [])
@@ -147,14 +148,13 @@ def main():
                 log("the compositor went away; exiting")  # the session is ending: a normal stop
                 return 0
             clip = wayland_clip()
-            if clip is not None and clip != last:
-                last = clip
-                if client:
-                    try:
-                        send_msg(client, *clip)
-                    except OSError:
-                        client.close()
-                        client = None
+            if client and clip is not None and clip != last_write:
+                try:
+                    send_msg(client, *clip)
+                except OSError:
+                    client.close()
+                    client = None
+            last_write = None
 
         if server in ready:
             conn, _ = server.accept()
@@ -168,7 +168,7 @@ def main():
             if client:
                 client.close()
             client = conn
-            last = None  # the viewer sends Windows' clipboard first; take it
+            last_write = None
             log("viewer connected")
 
         if client and client in ready:
@@ -185,9 +185,12 @@ def main():
                 clip = (CLIP_IMAGE, payload)
             else:
                 continue
-            if clip != last:
-                last = clip
-                set_wayland_clip(*clip)
+            # A new Windows copy is authoritative even if the Wayland selection
+            # changed to private/unsupported content since the last notification.
+            if set_wayland_clip(*clip):
+                last_write = clip
+            else:
+                log("wl-copy could not set the Wayland selection")
 
 
 if __name__ == "__main__":
