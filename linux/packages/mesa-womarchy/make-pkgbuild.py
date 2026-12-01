@@ -25,6 +25,7 @@ PICK_KEEP = {"vkd3d12", "vkswrast", "vkdevice", "vklayer"}
 s = re.sub(r"pkgname=\((.*?)\)", "pkgname=(\n  " + "\n  ".join(KEEP) + "\n)", s, count=1, flags=re.S)
 
 # 2. release: mark as ours
+s = s.replace("arch=(x86_64)", "arch=(x86_64 aarch64)")
 s = re.sub(r"^pkgrel=(\d+)$", lambda m: f"pkgrel={m.group(1)}.{rel}", s, count=1, flags=re.M)
 
 # 3. driver set / options

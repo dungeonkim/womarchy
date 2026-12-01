@@ -44,6 +44,17 @@ source "$HERE/omarchy-key.env"      # OMARCHY_KEY_FPR, WOMARCHY_KEY_FPR (pinned 
 KEY_DIR=$REPO/linux/packages/womarchy-keyring
 ARCH_MIRROR='https://stable-mirror.omarchy.org/$repo/os/$arch'   # Omarchy's frozen Arch snapshot (stable channel)
 OMARCHY_SERVERS=('https://pkgs.omarchy.org/stable/$arch' 'https://stable-mirror.omarchy.org/$repo/os/$arch')
+arch=$(uname -m)
+repos=(core extra multilib)
+case $arch in
+  x86_64) ;;
+  aarch64)
+    ARCH_MIRROR='https://arm-stable-mirror.omarchy.org/$arch/$repo'
+    OMARCHY_SERVERS=('https://pkgs.omarchy.org/stable/$arch')
+    repos=(core extra alarm)
+    ;;
+  *) echo "Unsupported build architecture: $arch" >&2; exit 1 ;;
+esac
 # Packages that must come from $OUT/repo (DRM-free compositor, patched Mesa, session).
 REQUIRED_WOMARCHY=(womarchy-compat womarchy-keyring womarchy-session aquamarine hyprland mesa)
 STOCK_ALTERNATIVE=(womarchy-session aquamarine hyprland mesa)   # what ALLOW_STOCK_PACKAGES may waive
@@ -112,7 +123,7 @@ log "Staging the [womarchy] repo"
 if (( ALLOW_UNSIGNED_REPO )); then
   echo "warning: ALLOW_UNSIGNED_REPO=1: [womarchy] signatures are not checked (lab image, never a release)" >&2
 else
-  "$REPO/linux/packages/fetch-signed-db.sh" --verify-only "$OUT/repo" ||
+  bash "$REPO/linux/packages/fetch-signed-db.sh" --verify-only "$OUT/repo" ||
     die "$OUT/repo is not a validly signed womarchy repo (see linux/packages/fetch-signed-db.sh)"
 fi
 # -L: real files for repo-add's womarchy.db -> womarchy.db.tar.gz links;
@@ -145,11 +156,11 @@ fi
 if ! pacman-key --list-keys "$OMARCHY_KEY_FPR" &>/dev/null; then
   log "Bootstrapping omarchy-keyring on the build host"
   kr=$WORK/keyring; rm -rf --one-file-system "$kr"; mkdir -p "$kr"
-  curl -fsSL -o "$kr/omarchy.db" "https://pkgs.omarchy.org/stable/x86_64/omarchy.db"
+  curl -fsSL -o "$kr/omarchy.db" "https://pkgs.omarchy.org/stable/$arch/omarchy.db"
   desc=$(bsdtar -xOf "$kr/omarchy.db" 'omarchy-keyring-*/desc')
   file=$(awk '/^%FILENAME%$/ {getline; print}' <<<"$desc")
   sum=$(awk '/^%SHA256SUM%$/ {getline; print}' <<<"$desc")
-  curl -fsSL -o "$kr/$file" "https://pkgs.omarchy.org/stable/x86_64/$file"
+  curl -fsSL -o "$kr/$file" "https://pkgs.omarchy.org/stable/$arch/$file"
   echo "$sum  $kr/$file" | sha256sum -c - >/dev/null || die "omarchy-keyring checksum mismatch"
   # Trust the package only if it carries exactly the pinned key: the set of
   # primary-key fingerprints in omarchy.gpg and the set in omarchy-trusted must
@@ -200,13 +211,14 @@ conf=$WORK/pacman.conf
   echo "Server = file://$STAGE_REPO"
   printf '\n[omarchy]\n'
   for s in "${OMARCHY_SERVERS[@]}"; do echo "Server = $s"; done
-  for r in core extra multilib; do printf '\n[%s]\nServer = %s\n' "$r" "$ARCH_MIRROR"; done
+  for r in "${repos[@]}"; do printf '\n[%s]\nServer = %s\n' "$r" "$ARCH_MIRROR"; done
 } >"$conf"
 
 # Omarchy's pacman guard hook only lets `omarchy update` do system upgrades.
 export OMARCHY_ALLOW_DIRECT_PACMAN=1
 
 session=()
+[[ $arch != aarch64 ]] || EXTRA+=(archlinuxarm-keyring)
 [[ -n $(repo_version womarchy-session) ]] && session=(womarchy-session)
 
 log "pacstrap (1/2): base + Omarchy + womarchy"
@@ -221,7 +233,11 @@ base_list=$ROOTFS/usr/share/omarchy/install/omarchy-base.packages
 [[ -f $base_list ]] || die "missing $base_list"
 drop=("${DROP[@]}")
 if (( LITE )); then drop+=("${LITE_DROP[@]}"); fi
-mapfile -t base_pkgs < <(sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' "$base_list" |
+lists=("$base_list")
+if [[ $arch == aarch64 && -f ${base_list%/*}/omarchy-aarch64.packages ]]; then
+  lists+=("${base_list%/*}/omarchy-aarch64.packages")
+fi
+mapfile -t base_pkgs < <(sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' "${lists[@]}" |
   grep -vxF -f <(printf '%s\n' "${drop[@]}"))
 
 log "pacstrap (2/2): ${#base_pkgs[@]} of Omarchy's base packages (profile: $( ((LITE)) && echo lite || echo full))"
@@ -253,6 +269,10 @@ OMARCHY_VERSION=$omarchy_version
 WOMARCHY_BUILD_DATE=$BUILD_DATE
 EOF
 install -m 0644 "$HERE/rootfs/etc/womarchy/config" "$ROOTFS/etc/womarchy/config"
+if [[ $arch == aarch64 ]]; then
+  # The upstream hosted womarchy repo serves x86_64 packages.
+  sed -i "s|^WOMARCHY_REPO_URL=.*|WOMARCHY_REPO_URL=file://$IMAGE_REPO|" "$ROOTFS/etc/womarchy/config"
+fi
 
 # The installed system's local [womarchy] repo (offline fallback behind the
 # hosted one; see wsl/pacman.sh). /var/lib, not /var/cache: cache cleaners must
@@ -328,6 +348,7 @@ leaks=$(privacy_leaks "$ROOTFS")
 
 # --- 7. pack ------------------------------------------------------------------------------
 suffix=$( ((LITE)) && echo -lite || true)
+[[ $arch != aarch64 ]] || suffix+=-arm64
 name="Omarchy-${omarchy_version}-womarchy-${BUILD_DATE}${suffix}.wsl"
 unmount_rootfs
 [[ -z $(rootfs_mounts) ]] || die "still mounted under $ROOTFS: $(rootfs_mounts | paste -sd' ')"

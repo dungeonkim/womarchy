@@ -17,6 +17,8 @@ prompt back.
 
 아래 PowerShell 설치 명령은 원본 프로젝트의 릴리스를 설치합니다. 이 포크의 변경 사항을 사용하려면 Windows 실행기와 WSL 패키지를 이 소스에서 빌드하세요. [빌드 및 기존 WSL 업데이트 방법](docs/DEVELOPMENT.md#trying-a-change-quickly)
 
+**Snapdragon 등 Windows 11 ARM64 PC**에서는 이 포크를 복제한 뒤 ARM64용 실행기와 WSL 이미지를 준비하고 `.\install.ps1`을 실행하세요. 설치기는 Windows CPU를 확인해 `out/arm64`의 파일을 선택합니다. Adreno에서 GPU 가속이 작동하는지는 설치 후 Mesa 렌더러 이름으로 확인할 수 있습니다. [ARM64 설치 및 Adreno 확인](docs/DEVELOPMENT.md#windows-arm64)
+
 ## Highlights
 
 - 🖥️ **Every monitor, full screen.** Each monitor gets its native resolution and the scale Windows uses for it (mixed DPI is fine). Plug in or rearrange monitors while it runs. Tested on three 4K monitors.
@@ -51,7 +53,7 @@ The installer explains what it will do and asks before changing anything. It the
 |---|---|
 | Start the desktop | **Omarchy** in the Start menu, or `omarchy` in a terminal |
 | Back to Windows | Log out (Super+Escape opens the system menu), or **Ctrl+Alt+End** to minimise |
-| 창 모드 ↔ 전체 화면 | **Super+Alt+Enter**로 전환합니다. `omarchy --windowed 1280x720`으로 창에서 시작할 수 있고, 창 크기를 바꾸거나 최대화하면 Linux 데스크톱 해상도도 창 안쪽 크기에 맞춰집니다. |
+| 창 모드 ↔ 전체 화면 | **Super+Alt+Enter**로 전환합니다. `omarchy --windowed 1280x720`으로 창에서 시작할 수 있습니다. 창 테두리를 드래그하면 마우스를 놓을 때 Linux 해상도가 한 번 바뀝니다. 최대화와 복원도 지원합니다. |
 | 한영 전환 | 설치 시 한국어 키보드(`kr`)를 선택하면 **오른쪽 Alt** 또는 **한/영**으로 전환합니다. |
 | Windows ↔ Omarchy 복사·붙여넣기 | Windows에서는 **Ctrl+C / Ctrl+V**, Omarchy에서는 **Super+C / Super+V**를 사용합니다. 터미널에서는 **Ctrl+Shift+C / Ctrl+Shift+V**도 사용할 수 있습니다. |
 | Omarchy's menu / keyboard shortcuts | Super+Space / Super+K |

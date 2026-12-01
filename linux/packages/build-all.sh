@@ -24,6 +24,7 @@ CONF=$WORK/makepkg.conf
 {
   echo 'source /etc/makepkg.conf'
   echo 'for c in /etc/makepkg.conf.d/*.conf; do [ -r "$c" ] && source "$c"; done'
+  echo "PKGEXT='.pkg.tar.zst'"
   if [ "${DEBUG_PKGS:-0}" = 1 ]; then echo 'OPTIONS+=(debug)'; else echo 'OPTIONS+=(!debug)'; fi
 } >"$CONF"
 

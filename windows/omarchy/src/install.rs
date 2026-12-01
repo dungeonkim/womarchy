@@ -22,12 +22,14 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFre
 use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
 };
+use windows::Win32::System::SystemInformation::{IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
+use windows::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
 use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Programs, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_SHOWMINNOACTIVE, WM_SETTINGCHANGE};
 
-/// Where `omarchy install` fetches the image when no file is given and none sits next to omarchy.exe.
-/// Each release publishes Omarchy.wsl and Omarchy.wsl.sha256.
-pub const DEFAULT_IMAGE_URL: &str = "https://github.com/sytelus/womarchy/releases/latest/download/Omarchy.wsl";
+/// Architecture-specific release assets for a launcher without a bundled image.
+const X64_IMAGE_URL: &str = "https://github.com/sytelus/womarchy/releases/latest/download/Omarchy.wsl";
+const ARM64_IMAGE_URL: &str = "https://github.com/dungeonkim/womarchy/releases/latest/download/Omarchy-arm64.wsl";
 /// Oldest WSL we support: the one we develop and test on. (2.5 already has the features we use, such as
 /// `wslinfo --vm-id` and `--install --from-file --name`, but its kernel and WSLg are untested.) install.ps1
 /// updates WSL to at least this version.
@@ -148,23 +150,41 @@ fn download(url: &str, dest: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The image to install: the argument (file or https URL), else an Omarchy*.wsl next to omarchy.exe,
-/// else the latest release. Downloads are checked against the published SHA-256.
+/// Query the native OS even when the launcher itself runs under emulation.
+fn native_machine() -> Result<IMAGE_FILE_MACHINE, String> {
+    let mut native = IMAGE_FILE_MACHINE::default();
+    let mut process = IMAGE_FILE_MACHINE::default();
+    unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut native)) }
+        .map_err(|e| format!("cannot determine the Windows host architecture: {e}"))?;
+    Ok(native)
+}
+
+fn matches_image(name: &str, arm64: bool) -> bool {
+    let name = name.to_ascii_lowercase();
+    let Some(stem) = name.strip_suffix(".wsl") else { return false };
+    let tagged_arm = stem.split(['-', '_', '.']).any(|s| matches!(s, "arm64" | "aarch64"));
+    stem.starts_with("omarchy") && tagged_arm == arm64
+}
+
 fn resolve_image(arg: Option<&str>) -> Result<(PathBuf, bool), String> {
     let source = match arg {
         Some(a) => a.to_string(),
         None => {
+            let arm64 = match native_machine()? {
+                IMAGE_FILE_MACHINE_AMD64 => false,
+                IMAGE_FILE_MACHINE_ARM64 => true,
+                other => return Err(format!("unsupported Windows host architecture: {other:?}")),
+            };
             let local = std::fs::read_dir(exe_dir()).ok().and_then(|rd| {
                 rd.filter_map(|e| e.ok().map(|e| e.path()))
                     .filter(|p| {
-                        let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
-                        n.starts_with("omarchy") && n.ends_with(".wsl")
+                        p.is_file() && matches_image(p.file_name().and_then(|n| n.to_str()).unwrap_or(""), arm64)
                     })
                     .max()
             });
             match local {
                 Some(p) => return Ok((p, false)),
-                None => DEFAULT_IMAGE_URL.to_string(),
+                None => if arm64 { ARM64_IMAGE_URL } else { X64_IMAGE_URL }.to_string(),
             }
         }
     };
@@ -203,6 +223,10 @@ fn resolve_image(arg: Option<&str>) -> Result<(PathBuf, bool), String> {
                 return Err(format!("the download is corrupt (SHA-256 {} instead of {}); try again", got, want));
             }
             println!("ok");
+        }
+        None if source == ARM64_IMAGE_URL || source == X64_IMAGE_URL => {
+            let _ = std::fs::remove_file(&dest);
+            return Err(format!("missing release checksum: {source}.sha256"));
         }
         None => println!("no checksum published next to it; not verified"),
     }
@@ -516,4 +540,22 @@ pub fn status(name: &str) -> i32 {
     }
     println!("Backup:       {}", crate::maintain::backup_summary(name));
     0
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::matches_image;
+
+    #[test]
+    fn automatic_install_never_selects_the_other_architecture() {
+        for name in ["Omarchy.wsl", "Omarchy-4.5-womarchy-20261201-lite.wsl"] {
+            assert!(matches_image(name, false));
+            assert!(!matches_image(name, true));
+        }
+        for name in ["Omarchy-arm64.wsl", "Omarchy-4.5-lite-aarch64.WSL"] {
+            assert!(matches_image(name, true));
+            assert!(!matches_image(name, false));
+        }
+        assert!(!matches_image("Omarchy-arm64.wsl.sha256", true));
+    }
 }

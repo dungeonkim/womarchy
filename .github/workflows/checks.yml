@@ -18,19 +18,35 @@ concurrency:
 
 jobs:
   viewer:
-    name: omarchy.exe (build, unit tests, clippy)
-    runs-on: windows-latest
+    name: omarchy.exe (${{ matrix.runner }})
+    strategy:
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
     defaults:
       run:
         working-directory: windows/omarchy
     steps:
       - uses: actions/checkout@v7
+      - name: Select the native ARM64 toolchain
+        if: matrix.runner == 'windows-11-arm'
+        run: |
+          rustup toolchain install stable-aarch64-pc-windows-msvc --profile minimal --component clippy
+          rustup override set stable-aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: windows/omarchy
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - name: Save the ARM64 launcher
+        if: matrix.runner == 'windows-11-arm'
+        run: Copy-Item target/release/omarchy.exe target/release/omarchy-arm64.exe
+      - uses: actions/upload-artifact@v7
+        if: matrix.runner == 'windows-11-arm'
+        with:
+          name: omarchy-arm64
+          path: windows/omarchy/target/release/omarchy-arm64.exe
 
   scripts:
     name: scripts and docs

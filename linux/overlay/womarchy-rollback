@@ -10,7 +10,8 @@ CACHE=/var/cache/pacman/pkg
 LOCAL_REPO=/var/lib/womarchy/repo
 WOMARCHY_URL=$(sed -n 's/^WOMARCHY_REPO_URL=//p' /etc/womarchy/config 2>/dev/null | tail -n1)
 WOMARCHY_URL=${WOMARCHY_URL:-https://github.com/sytelus/womarchy/releases/download/packages}   # womarchy-apply-system's setting
-OMARCHY_URL=https://pkgs.omarchy.org/stable/x86_64
+host_arch=$(uname -m)
+OMARCHY_URL=https://pkgs.omarchy.org/stable/$host_arch
 ARCH_ARCHIVE=https://archive.archlinux.org/packages
 
 # Exit codes (omarchy.exe runs this through `omarchy rollback`):
@@ -159,9 +160,9 @@ find_online() { # NAME VER -> "URL SIZE"
   local n=$1 v=$2 arch archs=() url size cands=()
   if [[ -n ${cur[$n]:-} ]]; then
     arch=$(pacman -Qi "$n" 2>/dev/null | awk -F': ' '/^Architecture/ { print $2; exit }')
-    archs=("${arch:-x86_64}")
+    archs=("${arch:-$host_arch}")
   else
-    archs=(x86_64 any)
+    archs=("$host_arch" any)
   fi
   for arch in "${archs[@]}"; do
     local wm="$WOMARCHY_URL/$n-${v//:/.}-$arch.pkg.tar.zst"

@@ -74,6 +74,8 @@ pub enum DisplayChange {
 static ON_DISPLAY_CHANGE: OnceLock<Box<dyn Fn(DisplayChange) + Send + Sync>> = OnceLock::new();
 static DISPLAY_TIMER: AtomicUsize = AtomicUsize::new(0);
 const CLIENT_SIZE_TIMER: usize = 1;
+static IN_SIZE_MOVE: AtomicBool = AtomicBool::new(false);
+static DEFERRED_DISPLAY_CHANGE: AtomicBool = AtomicBool::new(false);
 
 struct CursorImage {
     width: u32,
@@ -295,7 +297,11 @@ pub fn read_client_sizes(monitors: &mut [wdp::Monitor]) {
 
 unsafe extern "system" fn display_settled(_: HWND, _: u32, id: usize, _: u32) {
     let _ = KillTimer(None, id);
-    DISPLAY_TIMER.store(0, Ordering::SeqCst);
+    if DISPLAY_TIMER.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst).is_err() { return; }
+    if IN_SIZE_MOVE.load(Ordering::SeqCst) {
+        DEFERRED_DISPLAY_CHANGE.store(true, Ordering::SeqCst);
+        return;
+    }
     if let Some(f) = ON_DISPLAY_CHANGE.get() {
         f(DisplayChange::Monitors);
     }
@@ -587,12 +593,29 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             DefWindowProcW(h, msg, wparam, lparam)
         }
+        WM_ENTERSIZEMOVE => {
+            IN_SIZE_MOVE.store(true, Ordering::SeqCst);
+            let _ = KillTimer(Some(h), CLIENT_SIZE_TIMER);
+            LRESULT(0)
+        }
+        WM_EXITSIZEMOVE => {
+            IN_SIZE_MOVE.store(false, Ordering::SeqCst);
+            let timer = DISPLAY_TIMER.swap(0, Ordering::SeqCst);
+            if timer != 0 { let _ = KillTimer(None, timer); }
+            let topology = DEFERRED_DISPLAY_CHANGE.swap(false, Ordering::SeqCst) || timer != 0;
+            if let Some(f) = ON_DISPLAY_CHANGE.get() {
+                f(if topology { DisplayChange::Monitors } else { DisplayChange::ClientSize });
+            }
+            LRESULT(0)
+        }
         WM_SIZE => {
             match wparam.0 as u32 {
                 SIZE_MINIMIZED => set_visible(h, false),
                 SIZE_RESTORED | SIZE_MAXIMIZED => {
                     set_visible(h, true);
-                    SetTimer(Some(h), CLIENT_SIZE_TIMER, 120, None);
+                    if !IN_SIZE_MOVE.load(Ordering::SeqCst) {
+                        SetTimer(Some(h), CLIENT_SIZE_TIMER, 120, None);
+                    }
                 }
                 _ => {}
             }
@@ -600,8 +623,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }
         WM_TIMER if wparam.0 == CLIENT_SIZE_TIMER => {
             let _ = KillTimer(Some(h), CLIENT_SIZE_TIMER);
-            if let Some(f) = ON_DISPLAY_CHANGE.get() {
-                f(DisplayChange::ClientSize);
+            if !IN_SIZE_MOVE.load(Ordering::SeqCst) {
+                if let Some(f) = ON_DISPLAY_CHANGE.get() {
+                    f(DisplayChange::ClientSize);
+                }
             }
             LRESULT(0)
         }
@@ -1171,5 +1196,31 @@ fn dump_texture(device: &ID3D11Device, context: &ID3D11DeviceContext, tex: &ID3D
         context.Unmap(&staging, 0);
         let _ = std::fs::write(path, data);
         eprintln!("[omarchy] dumped frame to {}", path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paused_drag_commits_once_on_release() {
+        let updates = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = updates.clone();
+        on_display_change(Box::new(move |_| { counter.fetch_add(1, Ordering::SeqCst); }));
+        unsafe {
+            let h = CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!(""), WS_POPUP,
+                0, 0, 320, 200, None, None, None, None).unwrap();
+            wndproc(h, WM_ENTERSIZEMOVE, WPARAM(0), LPARAM(0));
+            for _ in 0..3 {
+                wndproc(h, WM_SIZE, WPARAM(SIZE_RESTORED as usize), LPARAM(0));
+                // A timer already in the message queue must not commit a paused drag.
+                wndproc(h, WM_TIMER, WPARAM(CLIENT_SIZE_TIMER), LPARAM(0));
+            }
+            assert_eq!(updates.load(Ordering::SeqCst), 0);
+            wndproc(h, WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0));
+            assert_eq!(updates.load(Ordering::SeqCst), 1);
+            DestroyWindow(h).unwrap();
+        }
     }
 }

@@ -70,7 +70,7 @@ fi
 
 # --- pacman keyring: never shipped in the image (it would carry a private key)
 keyrings=()
-for k in archlinux omarchy womarchy; do
+for k in archlinux archlinuxarm omarchy womarchy; do
   [[ -f /usr/share/pacman/keyrings/$k.gpg ]] && keyrings+=("$k")
 done
 if [[ ! -s /etc/pacman.d/gnupg/trustdb.gpg ]]; then

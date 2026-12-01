@@ -103,7 +103,7 @@ awk -v hosted="$HOSTED" -v local_dir="$REPO_DIR" -v siglevel="$siglevel" '
     print "[womarchy]"
     print "SigLevel = " siglevel
     print "Server = " hosted
-    print "Server = file://" local_dir
+    if (hosted != "file://" local_dir) print "Server = file://" local_dir
     print ""
     placed = 1
   }

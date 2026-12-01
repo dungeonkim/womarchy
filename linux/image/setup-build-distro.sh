@@ -9,7 +9,7 @@ set -euo pipefail
 # The Arch image's OOBE (pacman-key init) is skipped by `--no-launch`.
 if [[ ! -s /etc/pacman.d/gnupg/pubring.gpg && ! -s /etc/pacman.d/gnupg/pubring.kbx ]]; then
   pacman-key --init
-  pacman-key --populate archlinux
+  if [[ $(uname -m) == aarch64 ]]; then pacman-key --populate archlinuxarm; else pacman-key --populate archlinux; fi
 fi
 
 # WSL 3.0.1: systemd-binfmt exits 1 ("Failed to flush binfmt_misc rules") and the
@@ -21,7 +21,25 @@ ExecStart=
 ExecStart=-/usr/lib/systemd/systemd-binfmt
 EOF
 
-nice -n 10 pacman -Syu --noconfirm --needed \
+sync=-Syu
+if [[ $(uname -m) == aarch64 ]]; then
+  # This dedicated builder must link against the same ALARM snapshot as the image.
+  [[ -e /etc/pacman.conf.before-womarchy ]] || cp /etc/pacman.conf /etc/pacman.conf.before-womarchy
+  cat >/etc/pacman.conf <<'PACMAN'
+[options]
+Architecture = auto
+SigLevel = Required DatabaseOptional
+LocalFileSigLevel = Optional
+[core]
+Server = https://arm-stable-mirror.omarchy.org/$arch/$repo
+[extra]
+Server = https://arm-stable-mirror.omarchy.org/$arch/$repo
+[alarm]
+Server = https://arm-stable-mirror.omarchy.org/$arch/$repo
+PACMAN
+  sync=-Syyuu
+fi
+nice -n 10 pacman "$sync" --noconfirm --needed \
   arch-install-scripts base-devel git jq xz zstd python devtools
 
 # makepkg refuses to run as root; UID 1790 avoids colliding with any other distro's users.

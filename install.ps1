@@ -38,7 +38,6 @@ param(
 # Native commands are checked through $LASTEXITCODE; with "Stop", Windows PowerShell 5.1 would turn any
 # stderr output of a redirected native command into a terminating error.
 $ErrorActionPreference = "Continue"
-$Release = "https://github.com/sytelus/womarchy/releases/latest/download"
 $TestedWsl = [version]"3.0.1"   # the WSL version Omarchy is developed and tested on
 $Docs = "https://github.com/sytelus/womarchy/blob/main/docs/TROUBLESHOOTING.md"
 
@@ -103,6 +102,19 @@ if ($build -lt 22000) {
     Stop-Install "Omarchy needs Windows 11 (this is Windows build $build)."
 }
 
+# Win32_Processor describes the hardware even when PowerShell is running under emulation.
+$cpu = Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop | Select-Object -First 1
+switch ($cpu.Architecture) {
+    9  { $Release = "https://github.com/sytelus/womarchy/releases/latest/download"; $exeAsset = "omarchy.exe"; $imageAsset = "Omarchy.wsl" }
+    12 { $Release = "https://github.com/dungeonkim/womarchy/releases/latest/download"; $exeAsset = "omarchy-arm64.exe"; $imageAsset = "Omarchy-arm64.wsl" }
+    default { Stop-Install "Unsupported Windows processor architecture: $($cpu.Architecture)." }
+}
+if ($cpu.Architecture -eq 12 -and $PSScriptRoot) {
+    $bundle = Join-Path $PSScriptRoot 'out/arm64'
+    if (-not $Exe -and (Test-Path -LiteralPath "$bundle/$exeAsset" -PathType Leaf)) { $Exe = "$bundle/$exeAsset" }
+    if (-not $Image -and (Test-Path -LiteralPath "$bundle/$imageAsset" -PathType Leaf)) { $Image = "$bundle/$imageAsset" }
+}
+
 $wsl = Get-WslVersion
 $steps = @()
 $wslAction = ""
@@ -116,11 +128,14 @@ if (-not $wsl) {
 # Re-running the installer over an existing install keeps the distro and only updates omarchy.exe and
 # its shortcuts (`omarchy install` skips the image when the distro exists).
 $existing = $wsl -and (Test-Distro $Distro)
-if (-not $Exe) { $steps += "Download omarchy.exe from $Release." }
+if (-not $Exe) { $steps += "Download $exeAsset from $Release." }
 if ($existing) {
     $steps += "Keep your existing '$Distro' distro as it is, and update omarchy.exe, the Start menu entry and the 'omarchy' command. (To update the Linux side, run 'omarchy update'.)"
 } else {
-    if (-not $Image) { $steps += "Download the Omarchy image (about 1.7 GB; it needs about 7 GB of disk once installed)." }
+    if (-not $Image) {
+        $Image = "$Release/$imageAsset"
+        $steps += "Download $imageAsset from $Release."
+    }
     $steps += "Create a new WSL distro named '$Distro' (your other WSL distros are not touched), ask you for a user name and password, and add 'Omarchy' to the Start menu and the 'omarchy' command."
 }
 
@@ -134,6 +149,18 @@ Say "To remove Omarchy later:  omarchy uninstall`n"
 if (-not $Yes) {
     $answer = Read-Host "Continue? [y/N]"
     if ($answer -notmatch '^(y|yes)$') { Say "Nothing was changed."; return }
+}
+
+if ($cpu.Architecture -eq 12) {
+    $downloads = @()
+    if (-not $Exe) { $downloads += "$Release/$exeAsset", "$Release/$exeAsset.sha256" }
+    if (-not $existing -and $Image -eq "$Release/$imageAsset") { $downloads += $Image, "$Image.sha256" }
+    foreach ($url in $downloads) {
+        & curl.exe -fsIL --proto "=https" -o NUL $url
+        if ($LASTEXITCODE -ne 0) {
+            Stop-Install "Cannot fetch the ARM64 release asset $url. Build the local ARM64 bundle as described in docs/DEVELOPMENT.md, then rerun install.ps1."
+        }
+    }
 }
 
 # --- 1. WSL ---------------------------------------------------------------------------------------------
@@ -167,8 +194,8 @@ try {
     } else {
         Say "`nDownloading omarchy.exe ..." Cyan
         $exePath = Join-Path $work "omarchy.exe"
-        Get-File "$Release/omarchy.exe" $exePath
-        Get-File "$Release/omarchy.exe.sha256" "$exePath.sha256"
+        Get-File "$Release/$exeAsset" $exePath
+        Get-File "$Release/$exeAsset.sha256" "$exePath.sha256"
         $want = ((Get-Content "$exePath.sha256" -Raw) -split '\s+')[0].ToLower()
         $got = (Get-FileHash -Algorithm SHA256 $exePath).Hash.ToLower()
         if ($got -ne $want) { Stop-Install "The omarchy.exe download is corrupt (SHA-256 mismatch); try again." }

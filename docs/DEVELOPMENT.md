@@ -52,6 +52,47 @@ The lite image leaves out Omarchy's large preinstalled apps (LibreOffice, OBS, .
 
 ## Trying a change quickly
 
+### Windows ARM64
+
+집 PC에 필요한 파일은 `out/arm64/omarchy-arm64.exe`와 `out/arm64/Omarchy-arm64.wsl`입니다. 현재 포크의 릴리스에는 완성된 ARM64 이미지가 없습니다. 다음 절차는 Windows 11 ARM64와 네이티브 Arch Linux ARM 빌드 배포판을 사용합니다. 아래 PowerShell 명령은 모두 포크를 복제한 폴더에서 실행합니다.
+
+**1. Windows 실행기 준비.** ARM64용 Visual Studio C++ Build Tools와 Rust를 설치한 PowerShell에서 실행합니다. 이 포크의 GitHub Actions에서 성공한 `checks` 실행의 `omarchy-arm64` 아티팩트를 내려받아 같은 폴더에 풀어도 됩니다.
+
+```powershell
+rustup target add aarch64-pc-windows-msvc
+cargo build --release --locked --manifest-path windows/omarchy/Cargo.toml --target aarch64-pc-windows-msvc
+New-Item -ItemType Directory -Force out/arm64 | Out-Null
+Copy-Item windows/omarchy/target/aarch64-pc-windows-msvc/release/omarchy.exe out/arm64/omarchy-arm64.exe
+```
+
+**2. 빌드 전용 WSL 준비.** 이미 Arch Linux ARM 빌드 배포판이 있다면 다음 단계로 갑니다. Docker에서 Linux 컨테이너를 실행할 수 있다면 Omarchy가 ARM 미러 검사에 사용하는 Arch Linux ARM 컨테이너로 빌드 배포판을 만들 수 있습니다. 디스크 경로는 여유 공간이 있는 위치로 지정하세요.
+
+```powershell
+$container = docker create --platform linux/arm64 menci/archlinuxarm@sha256:3e1074c407fc1a57c2a2117af6920c96a7cc906fa6f1f2da8a4a7fd3aa2c2f4e /bin/bash
+docker export -o "$env:TEMP\womarchy-builder-arm64.tar" $container
+wsl --import womarchy-build-arm64 "$env:LOCALAPPDATA\womarchy-build-arm64" "$env:TEMP\womarchy-builder-arm64.tar" --version 2
+docker rm $container
+```
+
+**3. WSL 이미지 빌드 및 설치.** 첫 명령의 예상 출력은 `aarch64`입니다. 설정 스크립트는 빌드 배포판의 pacman 저장소를 Omarchy의 ARM stable 스냅샷으로 바꿉니다. 패키지 컴파일과 이미지 압축에는 시간이 걸립니다.
+
+```powershell
+wsl -d womarchy-build-arm64 --exec uname -m
+wsl -d womarchy-build-arm64 -u root --cd "$PWD" --exec bash linux/image/setup-build-distro.sh
+wsl -d womarchy-build-arm64 -u builder --cd "$PWD" --exec bash linux/image/build-arm64-local.sh
+.\install.ps1
+```
+
+빌더는 이 이미지 전용 키로 WSL 패키지와 저장소 DB에 서명합니다. 이미지에는 공개키와 ARM64 패키지 저장소가 들어갑니다. Omarchy와 Arch Linux ARM 패키지는 ARM stable 미러에서 업데이트됩니다. WSL용 Mesa 등을 갱신하려면 해당 패키지도 다시 빌드해야 합니다.
+
+**4. Adreno 확인.** PowerShell에서 아래 명령을 실행합니다. 첫 줄은 WSL 커널의 GPU 장치 노출을, 둘째 줄은 Mesa가 선택한 실제 렌더러를 확인합니다. `D3D12`와 `Adreno`가 함께 표시되는지 보세요. `llvmpipe`는 CPU 렌더링을 뜻합니다. 마지막으로 창에서 한글 입력, 클립보드, 창 크기 변경을 시험하세요.
+
+```powershell
+wsl -d Omarchy --exec ls -l /dev/dxg
+wsl -d Omarchy --exec env GALLIUM_DRIVER=d3d12 eglinfo -B | Select-String 'renderer|device'
+omarchy --windowed 1280x720
+```
+
 ### 기존 WSL을 로컬 빌드로 4.5에 올리기
 
 4.0.4에서 4.5로 업데이트할 때는 WSL용 Mesa와 LLVM이 같은 pacman 트랜잭션에서 교체되어야 합니다. 서명된 정식 저장소에 새 패키지가 올라간 뒤에는 Windows에서 `omarchy update`를 실행하면 됩니다. 공개 전의 빌드를 시험하려면 다음 절차로 해당 배포판 전용 저장소를 준비합니다.
