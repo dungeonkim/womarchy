@@ -28,7 +28,7 @@ use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Programs, IShell
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_SHOWMINNOACTIVE, WM_SETTINGCHANGE};
 
 /// Architecture-specific release assets for a launcher without a bundled image.
-const X64_IMAGE_URL: &str = "https://github.com/sytelus/womarchy/releases/latest/download/Omarchy.wsl";
+const X64_IMAGE_URL: &str = "https://github.com/sytelus/womarchy/releases/download/v0.2.0/Omarchy.wsl";
 const ARM64_IMAGE_URL: &str = "https://github.com/dungeonkim/womarchy/releases/latest/download/Omarchy-arm64.wsl";
 /// Oldest WSL we support: the one we develop and test on. (2.5 already has the features we use, such as
 /// `wslinfo --vm-id` and `--install --from-file --name`, but its kernel and WSLg are untested.) install.ps1
