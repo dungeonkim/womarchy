@@ -1,12 +1,12 @@
 # womarchy: session entry point for omarchy.exe (Omarchy on WSL)
 pkgname=womarchy-session
 pkgver=0.1.0
-pkgrel=16
+pkgrel=17
 pkgdesc='Starts the Omarchy desktop session for the omarchy.exe viewer on WSL (Hyprland wsl backend)'
 arch=(any)
 url='https://github.com/sytelus/womarchy'
 license=(MIT)
-depends=(bash gawk hyprland python systemd util-linux wl-clipboard)
+depends=(bash gawk hyprland python systemd util-linux wl-clipboard womarchy-wsl-display)
 optdepends=('uwsm: start the session the way Omarchy does (recommended)')
 source=(womarchy-session womarchy-clipd womarchy-clipd.service mnt-wslgshm.mount x11-unix womarchy-x11-unix.service)
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')

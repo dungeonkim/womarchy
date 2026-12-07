@@ -36,10 +36,7 @@ cargo clippy --release --all-targets -- -D warnings   # must stay clean
 
 **Packages** (inside the Arch build distro, as a user with sudo; Mesa and Hyprland take a while and run under `nice`):
 ```
-tools/setup-src.sh                              # once: the aquamarine and Hyprland forks in src/
-linux/packages/refresh-patches.sh               # after committing in src/: export the patch series
-linux/packages/regen-pkgbuilds.sh               # bump *_REL at its top when a package changes
-linux/packages/build-all.sh                     # or: build-all.sh aquamarine hyprland womarchy-session
+bash linux/packages/build-all.sh
 ```
 - `build-all.sh` writes `out/repo` (repo name `womarchy`) and installs what it built into the build distro.
 - `womarchy-session` needs no fork: edit it in place and bump `pkgrel` in its PKGBUILD.
@@ -92,6 +89,18 @@ wsl -d Omarchy --exec ls -l /dev/dxg
 wsl -d Omarchy --exec env GALLIUM_DRIVER=d3d12 eglinfo -B | Select-String 'renderer|device'
 omarchy --windowed 1280x720
 ```
+
+### 안정판 빌드와 업데이트
+
+전용 Arch 빌드 환경에서 다음 명령으로 현재 CPU의 Omarchy 안정판에 맞는 디스플레이 패키지를 만듭니다.
+
+```bash
+bash linux/packages/build-all.sh aquamarine hyprland womarchy-wsl-display womarchy-session
+```
+
+빌드는 Omarchy의 공식 `omarchy.db`에서 Hyprland와 Aquamarine의 버전 및 패키지 리비전을 확인합니다. 두 값이 검증된 조합이면 `womarchy-wsl-display`에 해당 Omarchy 버전을 부여합니다. 배포용 이미지에는 같은 버전의 Omarchy와 디스플레이 패키지가 들어갑니다. 소스나 리비전이 변경되면 빌드가 중단된 패키지의 공식 레시피와 WSL 패치를 `linux/packages/omarchy/`에서 갱신해야 합니다. 기존 `patches/`의 Hyprland와 Aquamarine 시리즈는 4.5 기준입니다.
+
+GitHub Actions의 **packages**는 예약 실행이 켜진 저장소에서 새 x86_64 안정판의 패키지를 빌드해 실행 결과의 아티팩트로 보관합니다. 수동 실행에서는 `packages`에 위 네 패키지 이름을 넣고 `publish`를 끄면 빌드만 시험할 수 있습니다. Windows 창에서 화면 출력을 확인한 뒤, 해당 저장소의 서명 키를 갖춘 관리자가 게시하면 그 피드를 사용하는 PC는 `omarchy update`로 받습니다. 기존 설치도 `womarchy-session` 업데이트 시 버전 패키지를 함께 받습니다. ARM64는 ARM64 빌드 환경에서 같은 버전 검사를 거칩니다.
 
 ### 기존 WSL을 로컬 빌드로 4.5에 올리기
 

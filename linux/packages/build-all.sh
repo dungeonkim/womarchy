@@ -13,11 +13,21 @@ set -euo pipefail
 ROOT=${WOMARCHY_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}  # repo root (as seen from the build distro)
 REPO=${WOMARCHY_REPO:-$ROOT/out/repo}
 WORK=${WOMARCHY_WORK:-$HOME/pkgbuild}
-PKGS=("${@:-aquamarine hyprland mesa-womarchy womarchy-session womarchy-keyring womarchy-compat}")
+PKGS=("${@:-aquamarine hyprland mesa-womarchy womarchy-wsl-display womarchy-session womarchy-keyring womarchy-compat}")
 read -r -a PKGS <<<"${PKGS[*]}"
 
 sudo pacman -S --needed --noconfirm base-devel git >/dev/null
 mkdir -p "$REPO" "$WORK"
+for name in "${PKGS[@]}"; do
+  case $name in aquamarine|hyprland|womarchy-wsl-display)
+    db=${WOMARCHY_STABLE_DB:-$WORK/omarchy-stable.db}
+    if [[ -z ${WOMARCHY_STABLE_DB:-} ]]; then
+      curl -fsSL "https://pkgs.omarchy.org/stable/$(uname -m)/omarchy.db" -o "$db"
+    fi
+    stable_version=$(bash "$ROOT/linux/packages/omarchy/stable-version.sh" "$db")
+    break ;;
+  esac
+done
 # Our own makepkg config: the system one plus "no -debug split packages unless asked" (hyprland-debug
 # alone is ~170 MB). Passed with --config, so the user's ~/.config/pacman/makepkg.conf is left alone.
 CONF=$WORK/makepkg.conf
@@ -30,11 +40,16 @@ CONF=$WORK/makepkg.conf
 
 build() {
   local name=$1
+  local recipe=$ROOT/linux/packages/$name
+  case $name in aquamarine|hyprland) recipe=$ROOT/linux/packages/omarchy/$name ;; esac
   echo "=== $name"
   rm -rf "$WORK/$name"
-  [[ -f $ROOT/linux/packages/$name/PKGBUILD ]] || { echo "no PKGBUILD for $name in $ROOT/linux/packages"; exit 1; }
-  cp -r "$ROOT/linux/packages/$name" "$WORK/$name"
+  [[ -f $recipe/PKGBUILD ]] || { echo "no PKGBUILD for $name in $recipe"; exit 1; }
+  cp -r "$recipe" "$WORK/$name"
   cd "$WORK/$name"
+  if [[ $name == womarchy-wsl-display ]]; then
+    sed -i "s/^pkgver=.*/pkgver=$stable_version/" PKGBUILD
+  fi
   if [[ -f prepare-sources.sh ]]; then
     bash prepare-sources.sh "$ROOT" || { echo "prepare-sources.sh failed for $name"; exit 1; }
   fi

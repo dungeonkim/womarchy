@@ -1,8 +1,7 @@
 # Build womarchy's packages against Omarchy's package snapshot and publish them to the signed
 # [womarchy] pacman repository (the GitHub release tagged "packages").
 #
-# On demand only (Actions tab → packages → Run workflow), e.g. when snapshot-watch.yml opens a
-# "rebuild-needed" issue. Free on GitHub's runners for this public repository.
+# Scheduled builds produce candidate artifacts. Publishing requires a manual dispatch.
 #
 #   build    compiles the requested packages in an Arch container that uses the same snapshot as
 #            installed systems (stable-mirror.omarchy.org), with no access to any secret.
@@ -12,14 +11,20 @@
 name: packages
 
 on:
+  schedule:
+    - cron: '37 7 * * *'
   workflow_dispatch:
     inputs:
       packages:
         description: >-
           Packages to build, space-separated (aquamarine hyprland mesa-womarchy womarchy-session
-          womarchy-compat womarchy-keyring). Leave empty to only (re)sign and publish the repository.
+          womarchy-compat womarchy-keyring womarchy-wsl-display). Leave empty to only (re)sign and publish the repository.
         required: false
         default: ''
+      publish:
+        description: Sign and publish the packages after the build
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -35,12 +40,31 @@ env:
 
 jobs:
   build:
-    if: inputs.packages != ''
+    if: github.event_name == 'schedule' || inputs.packages != ''
     runs-on: ubuntu-latest
     container: archlinux:base-devel-20261025.0.616225
     timeout-minutes: 300
     steps:
+      - uses: actions/checkout@v7
+
+      - name: Identify compatible stable release
+        if: github.event_name == 'schedule'
+        id: stable
+        run: |
+          curl -fsSL https://pkgs.omarchy.org/stable/x86_64/omarchy.db -o /tmp/womarchy-stable.db
+          version=$(bash linux/packages/omarchy/stable-version.sh /tmp/womarchy-stable.db)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Skip a release already built from this revision
+        if: github.event_name == 'schedule'
+        id: built
+        uses: actions/cache@v6
+        with:
+          path: .stable-built
+          key: stable-display-x86_64-${{ steps.stable.outputs.version }}-${{ github.sha }}
+
       - name: Use Omarchy's package snapshot
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           echo "Server = $SNAPSHOT_MIRROR" > /etc/pacman.d/mirrorlist
           pacman-key --init
@@ -48,21 +72,23 @@ jobs:
           # Start before the OpenSSL package split, then sync the entire container to stable.
           pacman -Syyuu --noconfirm git sudo
 
-      - uses: actions/checkout@v7
-
       - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
         env:
-          PACKAGES: ${{ inputs.packages }}
+          PACKAGES: ${{ inputs.packages || 'aquamarine hyprland womarchy-wsl-display womarchy-session' }}
+          WOMARCHY_STABLE_DB: ${{ github.event_name == 'schedule' && '/tmp/womarchy-stable.db' || '' }}
         run: |
           # makepkg refuses to run as root
           useradd -m builder
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
           chown -R builder "$GITHUB_WORKSPACE"
           read -r -a pkgs <<<"$PACKAGES"
-          sudo -u builder env WOMARCHY_REPO="$GITHUB_WORKSPACE/out/repo" \
+          sudo -u builder env WOMARCHY_REPO="$GITHUB_WORKSPACE/out/repo" WOMARCHY_STABLE_DB="${WOMARCHY_STABLE_DB:-}" \
             bash linux/packages/build-all.sh "${pkgs[@]}"
+          touch .stable-built
 
       - uses: actions/upload-artifact@v7
+        if: steps.built.outputs.cache-hit != 'true'
         with:
           name: packages
           path: out/repo/*.pkg.tar.zst
@@ -71,7 +97,7 @@ jobs:
   publish:
     needs: build
     # also runs (to sign and publish) when no packages were requested
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.publish && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     container: archlinux:base
     environment: womarchy-repo

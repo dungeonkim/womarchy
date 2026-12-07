@@ -1,0 +1,12 @@
+pkgname=womarchy-wsl-display
+# build-all.sh sets this to the compatible Omarchy release in the stable database.
+pkgver=4.6.0
+pkgrel=1
+pkgdesc='Omarchy release targeted by the WSL display packages for omarchy.exe'
+arch=(any)
+license=(MIT)
+depends=("omarchy>=$pkgver" womarchy-wsl-compositor womarchy-wsl-backend)
+package() {
+    install -d "$pkgdir/usr/share/doc/$pkgname"
+    printf '%s\n' 'omarchy.exe requires WSL builds of both Hyprland and Aquamarine.' > "$pkgdir/usr/share/doc/$pkgname/README"
+}

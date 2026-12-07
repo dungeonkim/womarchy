@@ -532,7 +532,7 @@ pub fn status(name: &str) -> i32 {
     println!("Setup:        {}", if setup_done(name) { "done" } else { "not yet (runs on the next `omarchy`)" });
     let probe = "u=$(id -un); gpu=$([ -e /dev/dxg ] && echo yes || echo 'no (software rendering)'); \
                  shm=$(mountpoint -q /mnt/wslgshm && echo mounted || echo 'not mounted (slower inline frames)'); \
-                 pk=$(pacman -Q hyprland aquamarine mesa womarchy-session 2>/dev/null | tr '\\n' ' '); \
+                 pk=$(pacman -Q omarchy womarchy-wsl-display hyprland aquamarine mesa womarchy-session 2>/dev/null | tr '\\n' ' '); \
                  printf 'User:         %s\\nGPU (dxg):    %s\\nShared mem:   %s\\nPackages:     %s\\n' \"$u\" \"$gpu\" \"$shm\" \"$pk\"";
     let _ = wsl().args(["-d", name, "--exec", "bash", "-c", probe]).stdin(Stdio::null()).status();
     if let Ok(link) = start_menu_link(name) {

@@ -13,7 +13,9 @@ prompt back.
 
 ## 이 포크에서 달라진 점
 
-이 포크는 Omarchy 4.5에서 동작하도록 WSL용 Mesa를 업데이트했습니다. Windows 뷰어는 창 크기에 맞춰 데스크톱 해상도를 바꾸고, 첫 설정이 끝나면 데스크톱을 엽니다. 한국어 키보드를 선택하면 한글 입력기와 글꼴이 함께 설치됩니다. 오른쪽 Shift는 일반 Shift로, 오른쪽 Alt는 한/영 전환 키로 사용할 수 있습니다.
+이 포크는 Omarchy 4.6.0에서 WSL용 Hyprland와 Aquamarine으로 Windows 데스크톱을 표시합니다. `womarchy-wsl-display` 버전은 빌드 대상 Omarchy 안정판을 따릅니다. 설치 버전은 PowerShell에서 `wsl -d Omarchy -- pacman -Q omarchy womarchy-wsl-display`로 확인할 수 있습니다. [안정판 빌드와 업데이트](docs/DEVELOPMENT.md#안정판-빌드와-업데이트)
+
+Windows 뷰어는 창 크기에 맞춰 데스크톱 해상도를 바꾸고, 첫 설정이 끝나면 데스크톱을 엽니다. 한국어 키보드를 선택하면 한글 입력기와 글꼴이 함께 설치됩니다. 오른쪽 Shift는 일반 Shift로, 오른쪽 Alt는 한/영 전환 키로 사용할 수 있습니다.
 
 아래 PowerShell 설치 명령은 원본 프로젝트의 릴리스를 설치합니다. 이 포크의 변경 사항을 사용하려면 Windows 실행기와 WSL 패키지를 이 소스에서 빌드하세요. [빌드 및 기존 WSL 업데이트 방법](docs/DEVELOPMENT.md#trying-a-change-quickly)
 

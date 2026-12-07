@@ -57,6 +57,7 @@ case $arch in
 esac
 # Packages that must come from $OUT/repo (DRM-free compositor, patched Mesa, session).
 REQUIRED_WOMARCHY=(womarchy-compat womarchy-keyring womarchy-session aquamarine hyprland mesa)
+(( ALLOW_STOCK_PACKAGES )) || REQUIRED_WOMARCHY+=(womarchy-wsl-display)
 STOCK_ALTERNATIVE=(womarchy-session aquamarine hyprland mesa)   # what ALLOW_STOCK_PACKAGES may waive
 
 # From install/omarchy-base.packages: hardware, networking and boot pieces WSL
@@ -220,6 +221,7 @@ export OMARCHY_ALLOW_DIRECT_PACMAN=1
 session=()
 [[ $arch != aarch64 ]] || EXTRA+=(archlinuxarm-keyring)
 [[ -n $(repo_version womarchy-session) ]] && session=(womarchy-session)
+(( ALLOW_STOCK_PACKAGES )) || session+=(womarchy-wsl-display)
 
 log "pacstrap (1/2): base + Omarchy + womarchy"
 nice -n 10 pacstrap -C "$conf" -c -G -M "$ROOTFS" \
@@ -227,6 +229,10 @@ nice -n 10 pacstrap -C "$conf" -c -G -M "$ROOTFS" \
 
 omarchy_version=$(pacman -r "$ROOTFS" -Q omarchy | awk '{print $2}')
 omarchy_version=${omarchy_version%-*}
+if (( ! ALLOW_STOCK_PACKAGES )); then
+  display=$(pacman -r "$ROOTFS" -Q womarchy-wsl-display | awk '{print $2}')
+  [[ ${display%-*} == "$omarchy_version" ]] || die "womarchy targets ${display%-*}, image installed Omarchy $omarchy_version; rebuild the display packages"
+fi
 (( $(vercmp "$omarchy_version" 4.5.0) >= 0 )) ||
   die "Omarchy $omarchy_version predates the 4.5 input-method installer; check the stable mirror"
 base_list=$ROOTFS/usr/share/omarchy/install/omarchy-base.packages

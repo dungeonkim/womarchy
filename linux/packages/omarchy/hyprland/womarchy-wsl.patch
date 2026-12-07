@@ -1,0 +1,499 @@
+--- a/src/Compositor.cpp
++++ b/src/Compositor.cpp
+@@ -315,15 +315,26 @@
+ 
+     std::vector<Aquamarine::SBackendImplementationOptions> implementations;
+     Aquamarine::SBackendImplementationOptions              option;
+-    option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_HEADLESS;
+-    option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_MANDATORY;
+-    implementations.emplace_back(option);
+-    option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_DRM;
+-    option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_IF_AVAILABLE;
+-    implementations.emplace_back(option);
+-    option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_WAYLAND;
+-    option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_FALLBACK;
+-    implementations.emplace_back(option);
++    const auto*                                            BACKENDENV = getenv("HYPRLAND_BACKEND");
++    if (BACKENDENV && std::string_view{BACKENDENV} == "wsl") {
++        // WSL2: no DRM, outputs and input come from a viewer on the Windows host
++        option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_WSL;
++        option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_MANDATORY;
++        implementations.emplace_back(option);
++        option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_HEADLESS;
++        option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_IF_AVAILABLE;
++        implementations.emplace_back(option);
++    } else {
++        option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_HEADLESS;
++        option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_MANDATORY;
++        implementations.emplace_back(option);
++        option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_DRM;
++        option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_IF_AVAILABLE;
++        implementations.emplace_back(option);
++        option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_WAYLAND;
++        option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_FALLBACK;
++        implementations.emplace_back(option);
++    }
+ 
+     m_aqBackend = CBackend::create(implementations, options);
+ 
+--- a/src/helpers/SystemInfo.cpp
++++ b/src/helpers/SystemInfo.cpp
+@@ -44,6 +44,7 @@
+     switch (backendType) {
+         case Aquamarine::AQ_BACKEND_DRM: backendStr = "drm"; break;
+         case Aquamarine::AQ_BACKEND_WAYLAND: backendStr = "wayland"; break;
++        case Aquamarine::AQ_BACKEND_WSL: backendStr = "wsl"; break;
+         default: backendStr = "error"; break;
+     }
+ 
+@@ -155,6 +156,7 @@
+             case Aquamarine::AQ_BACKEND_DRM: return "drm";
+             case Aquamarine::AQ_BACKEND_HEADLESS: return "headless";
+             case Aquamarine::AQ_BACKEND_WAYLAND: return "wayland";
++            case Aquamarine::AQ_BACKEND_WSL: return "wsl";
+             default: break;
+         }
+         return "?";
+--- a/src/helpers/string/StringUtils.hpp
++++ b/src/helpers/string/StringUtils.hpp
+@@ -43,6 +43,7 @@
+             case Aquamarine::AQ_BACKEND_DRM: return "drm";
+             case Aquamarine::AQ_BACKEND_HEADLESS: return "headless";
+             case Aquamarine::AQ_BACKEND_WAYLAND: return "wayland";
++            case Aquamarine::AQ_BACKEND_WSL: return "wsl";
+             default: break;
+         }
+         return "?";
+--- a/src/ipc/s1/Commands.cpp
++++ b/src/ipc/s1/Commands.cpp
+@@ -1857,7 +1857,8 @@
+                 break;
+             }
+ 
+-            if (type == Aquamarine::AQ_BACKEND_WAYLAND && (vars[2] == "wayland" || vars[2] == "auto")) {
++            if ((type == Aquamarine::AQ_BACKEND_WAYLAND && (vars[2] == "wayland" || vars[2] == "auto")) ||
++                (type == Aquamarine::AQ_BACKEND_WSL && (vars[2] == "wsl" || vars[2] == "auto"))) {
+                 added = true;
+                 impl->createOutput(vars[3]);
+                 break;
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -2596,6 +2596,8 @@
+     if (STATE.buffer) {
+         if (const auto params = STATE.buffer->dmabuf(); params.success && params.format == m_owner->m_drmFormat)
+             return;
++        if (const auto shm = STATE.buffer->shm(); shm.success && shm.format == m_owner->m_drmFormat && shm.size == m_owner->m_pixelSize)
++            return;
+     }
+ 
+     // this is required for modesetting being possible and might be missing in case of first tests in the renderer
+@@ -2641,13 +2643,19 @@
+         return true;
+     }
+ 
+-    if (OPTIONS.format == m_owner->m_drmFormat && OPTIONS.scanout && OPTIONS.length == 3 && OPTIONS.size == MODE->pixelSize)
++    // CPU (shm) output buffers are filled by a synchronous readback and handed to the backend, which has
++    // at most one frame in flight: double buffering is enough. A third buffer would only cost memory,
++    // allocation time (slow on shared-memory filesystems) and a larger damage area (buffer age).
++    const auto   ALLOC  = m_owner->m_output->getBackend()->preferredAllocator();
++    const size_t LENGTH = ALLOC && ALLOC->type() == Aquamarine::AQ_ALLOCATOR_TYPE_SHM ? 2 : 3;
++
++    if (OPTIONS.format == m_owner->m_drmFormat && OPTIONS.scanout && OPTIONS.length == LENGTH && OPTIONS.size == MODE->pixelSize)
+         return true;
+ 
+     auto options    = OPTIONS;
+     options.format  = m_owner->m_drmFormat;
+     options.scanout = true;
+-    options.length  = 3;
++    options.length  = LENGTH;
+     options.size    = MODE->pixelSize;
+     return m_owner->m_output->swapchain->reconfigure(options);
+ }
+--- a/src/pointer/PointerManager.cpp
++++ b/src/pointer/PointerManager.cpp
+@@ -550,7 +550,9 @@
+ 
+     static auto PCPUBUFFER = CConfigValue<Config::INTEGER>("cursor:use_cpu_buffer");
+ 
+-    const bool  shouldUseCpuBuffer = *PCPUBUFFER == 1 || (*PCPUBUFFER != 0 && g_pHyprRenderer->isNvidia());
++    const auto  PREFERREDALLOC     = state->monitor->m_output->getBackend()->preferredAllocator();
++    const bool  cpuOnlyBackend     = PREFERREDALLOC && PREFERREDALLOC->type() == Aquamarine::AQ_ALLOCATOR_TYPE_SHM; // no GPU buffers to render into
++    const bool  shouldUseCpuBuffer = cpuOnlyBackend || *PCPUBUFFER == 1 || (*PCPUBUFFER != 0 && g_pHyprRenderer->isNvidia());
+ 
+     if (maxSize == Vector2D{} || cursorSize.x <= 0 || cursorSize.y <= 0) {
+         LOG(Log::TRACE, "hardware cursor has zero max size {}, current {}", maxSize, cursorSize);
+@@ -562,8 +564,8 @@
+             LOG(Log::TRACE, "hardware cursor too big! {} > {}", cursorSize, maxSize);
+             return nullptr;
+         }
+-    } else
+-        maxSize = cursorSize;
++    } else // any size: the size the cursor is drawn at on this monitor (the GPU path's xbox below)
++        maxSize = Vector2D{cursorSize / m_currentCursorImage.scale * state->monitor->m_scale}.round();
+ 
+     if (!state->monitor->m_cursorSwapchain || maxSize != state->monitor->m_cursorSwapchain->currentOptions().size ||
+         shouldUseCpuBuffer != (state->monitor->m_cursorSwapchain->getAllocator()->type() != Aquamarine::AQ_ALLOCATOR_TYPE_GBM)) {
+@@ -660,9 +662,10 @@
+         // then, we just yeet it into the dumb buffer
+ 
+         const auto DMABUF      = buf->dmabuf();
++        const auto BUFSIZE     = DMABUF.success ? DMABUF.size : buf->size;
+         auto [data, fmt, size] = buf->beginDataPtr(0);
+ 
+-        auto CAIROSURFACE     = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, DMABUF.size.x, DMABUF.size.y);
++        auto CAIROSURFACE     = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, BUFSIZE.x, BUFSIZE.y);
+         auto CAIRODATASURFACE = cairo_image_surface_create_for_data(texData.data(), CAIRO_FORMAT_ARGB32, texture->m_size.x, texture->m_size.y, texture->m_size.x * 4);
+ 
+         auto CAIRO = cairo_create(CAIROSURFACE);
+@@ -674,7 +677,7 @@
+ 
+         const auto PATTERNPRE = cairo_pattern_create_for_surface(CAIRODATASURFACE);
+         cairo_pattern_set_filter(PATTERNPRE, CAIRO_FILTER_BILINEAR);
+-        const auto matrixPre = image.cairoMatrix(texture->m_size, state->monitor->m_scale, state->monitor->m_transform, DMABUF.size);
++        const auto matrixPre = image.cairoMatrix(texture->m_size, state->monitor->m_scale, state->monitor->m_transform, BUFSIZE);
+ 
+         cairo_pattern_set_matrix(PATTERNPRE, &matrixPre);
+         cairo_set_source(CAIRO, PATTERNPRE);
+--- a/src/protocols/ImageCopyCapture.cpp
++++ b/src/protocols/ImageCopyCapture.cpp
+@@ -80,6 +80,8 @@
+ 
+     for (DRMFormat format : formats) {
+         m_resource->sendShmFormat(NFormatUtils::drmToShm(format));
++        if (!PROTO::linuxDma)
++            continue;
+ 
+         auto     modifiers = g_pHyprRenderer->getDRMFormatModifiers(format);
+ 
+@@ -91,12 +93,15 @@
+         wl_array_release(&modsArr);
+     }
+ 
+-    dev_t           device    = PROTO::linuxDma->getMainDevice();
+-    struct wl_array deviceArr = {
+-        .size = sizeof(device),
+-        .data = sc<void*>(&device),
+-    };
+-    m_resource->sendDmabufDevice(&deviceArr);
++    // no linux-dmabuf without a DRM device (e.g. the WSL backend): offer shm only
++    if (PROTO::linuxDma) {
++        dev_t           device    = PROTO::linuxDma->getMainDevice();
++        struct wl_array deviceArr = {
++            .size = sizeof(device),
++            .data = sc<void*>(&device),
++        };
++        m_resource->sendDmabufDevice(&deviceArr);
++    }
+ 
+     m_bufferSize = m_session->bufferSize();
+     m_resource->sendBufferSize(m_bufferSize.x, m_bufferSize.y);
+@@ -308,21 +313,24 @@
+ 
+     m_sessionResource->sendShmFormat(NFormatUtils::drmToShm(format));
+ 
+-    auto     modifiers = g_pHyprRenderer->getDRMFormatModifiers(format);
++    // no linux-dmabuf without a DRM device (e.g. the WSL backend): offer shm only
++    if (PROTO::linuxDma) {
++        auto     modifiers = g_pHyprRenderer->getDRMFormatModifiers(format);
+ 
+-    wl_array modsArr;
+-    wl_array_init(&modsArr);
+-    if (const auto PMODIFIERS = sc<uint64_t*>(wl_array_add(&modsArr, modifiers.size() * sizeof(uint64_t))))
+-        std::ranges::copy(modifiers, PMODIFIERS);
+-    m_sessionResource->sendDmabufFormat(format, &modsArr);
+-    wl_array_release(&modsArr);
+-
+-    dev_t           device    = PROTO::linuxDma->getMainDevice();
+-    struct wl_array deviceArr = {
+-        .size = sizeof(device),
+-        .data = sc<void*>(&device),
+-    };
+-    m_sessionResource->sendDmabufDevice(&deviceArr);
++        wl_array modsArr;
++        wl_array_init(&modsArr);
++        if (const auto PMODIFIERS = sc<uint64_t*>(wl_array_add(&modsArr, modifiers.size() * sizeof(uint64_t))))
++            std::ranges::copy(modifiers, PMODIFIERS);
++        m_sessionResource->sendDmabufFormat(format, &modsArr);
++        wl_array_release(&modsArr);
++
++        dev_t           device    = PROTO::linuxDma->getMainDevice();
++        struct wl_array deviceArr = {
++            .size = sizeof(device),
++            .data = sc<void*>(&device),
++        };
++        m_sessionResource->sendDmabufDevice(&deviceArr);
++    }
+ 
+     m_bufferSize = m_session->bufferSize();
+     m_sessionResource->sendBufferSize(m_bufferSize.x, m_bufferSize.y);
+--- a/src/protocols/Screencopy.cpp
++++ b/src/protocols/Screencopy.cpp
+@@ -1,4 +1,5 @@
+ #include "Screencopy.hpp"
++#include "LinuxDMABUF.hpp"
+ #include "../managers/screenshare/ScreenshareManager.hpp"
+ #include "core/Output.hpp"
+ #include "../render/Renderer.hpp"
+@@ -93,7 +94,7 @@
+     m_resource->sendBuffer(NFormatUtils::drmToShm(format), bufSize.x, bufSize.y, stride);
+ 
+     if (m_resource->version() >= 3) {
+-        if LIKELY (format != DRM_FORMAT_INVALID)
++        if LIKELY (format != DRM_FORMAT_INVALID && PROTO::linuxDma)
+             m_resource->sendLinuxDmabuf(format, bufSize.x, bufSize.y);
+ 
+         m_resource->sendBufferDone();
+--- a/src/protocols/ToplevelExport.cpp
++++ b/src/protocols/ToplevelExport.cpp
+@@ -1,4 +1,5 @@
+ #include "ToplevelExport.hpp"
++#include "LinuxDMABUF.hpp"
+ #include "../Compositor.hpp"
+ #include "ForeignToplevelWlr.hpp"
+ #include "../managers/screenshare/ScreenshareManager.hpp"
+@@ -91,7 +92,7 @@
+     const auto stride = minStride(PSHMINFO, bufSize.x);
+     m_resource->sendBuffer(NFormatUtils::drmToShm(format), bufSize.x, bufSize.y, stride);
+ 
+-    if LIKELY (format != DRM_FORMAT_INVALID)
++    if LIKELY (format != DRM_FORMAT_INVALID && PROTO::linuxDma)
+         m_resource->sendLinuxDmabuf(format, bufSize.x, bufSize.y);
+ 
+     m_resource->sendBufferDone();
+--- a/src/render/GLRenderer.cpp
++++ b/src/render/GLRenderer.cpp
+@@ -135,8 +135,13 @@
+         .finalDamage = m_context.m_data.damage,
+     };
+ 
+-    if (mode == RENDER_MODE_NORMAL)
++    if (mode == RENDER_MODE_NORMAL) {
++        CRegion bufferDamage = m_context.m_data.damage.copy();
++        bufferDamage.transform(Math::wlTransformToHyprutils(Math::invertTransform(PMONITOR->m_transform)), PMONITOR->m_transformedSize.x,
++                               PMONITOR->m_transformedSize.y);
++        m_context.m_currentRenderbuffer->readbackToBuffer(bufferDamage);
+         PMONITOR->m_output->state->setBuffer(m_context.m_currentBuffer);
++    }
+ 
+     // All draws use the same EGL context, so this submission also covers earlier
+     // snapshots and aborted draws. Detach their locks before resetting the session.
+--- a/src/render/OpenGL.cpp
++++ b/src/render/OpenGL.cpp
+@@ -157,7 +157,7 @@
+     return ctx.m_data.pMonitor && ctx.m_data.pMonitor->needsUnmodifiedCopy() && ctx.m_data.currentFB->getMirrorTexture() ? SH_FEAT_MIRROR : 0;
+ }
+ 
+-void CHyprOpenGLImpl::initEGL(bool gbm) {
++void CHyprOpenGLImpl::initEGL(eEGLPlatform platform) {
+     std::vector<EGLint> attrs;
+     if (m_exts.KHR_display_reference) {
+         attrs.push_back(EGL_TRACK_REFERENCES_KHR);
+@@ -166,7 +166,14 @@
+ 
+     attrs.push_back(EGL_NONE);
+ 
+-    m_eglDisplay = m_proc.eglGetPlatformDisplayEXT(gbm ? EGL_PLATFORM_GBM_KHR : EGL_PLATFORM_DEVICE_EXT, gbm ? m_gbmDevice : m_eglDevice, attrs.data());
++    switch (platform) {
++        case EGL_PLATFORM_KIND_GBM: m_eglDisplay = m_proc.eglGetPlatformDisplayEXT(EGL_PLATFORM_GBM_KHR, m_gbmDevice, attrs.data()); break;
++        case EGL_PLATFORM_KIND_SURFACELESS:
++            m_eglDisplay = m_proc.eglGetPlatformDisplayEXT(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, attrs.data());
++            break;
++        case EGL_PLATFORM_KIND_DEVICE:
++        default: m_eglDisplay = m_proc.eglGetPlatformDisplayEXT(EGL_PLATFORM_DEVICE_EXT, m_eglDevice, attrs.data()); break;
++    }
+     if (m_eglDisplay == EGL_NO_DISPLAY)
+         RASSERT(false, "EGL: failed to create a platform display");
+ 
+@@ -338,12 +345,20 @@
+     RASSERT(eglBindAPI(EGL_OPENGL_ES_API) != EGL_FALSE, "Couldn't bind to EGL's opengl ES API. This means your gpu driver f'd up. This is not a hyprland issue.");
+ 
+     bool success = false;
+-    if (EGLEXTENSIONS.contains("EXT_platform_device") || !m_proc.eglQueryDevicesEXT || !m_proc.eglQueryDeviceStringEXT) {
++    if (m_drmFD < 0) {
++        // No DRM device (e.g. WSL2): render on Mesa's surfaceless platform, which picks the
++        // software-winsys loader and thus any GPU driver that doesn't need a DRM node (d3d12).
++        // Output buffers are then CPU buffers that we read back into.
++        RASSERT(EGLEXTENSIONS.contains("EGL_MESA_platform_surfaceless"), "No DRM device and EGL_MESA_platform_surfaceless is unsupported, cannot render.");
++        LOG(Log::DEBUG, "EGL: no DRM device, using the surfaceless platform");
++        success = true;
++        initEGL(EGL_PLATFORM_KIND_SURFACELESS);
++    } else if (EGLEXTENSIONS.contains("EXT_platform_device") || !m_proc.eglQueryDevicesEXT || !m_proc.eglQueryDeviceStringEXT) {
+         m_eglDevice = eglDeviceFromDRMFD(m_drmFD);
+ 
+         if (m_eglDevice != EGL_NO_DEVICE_EXT) {
+             success = true;
+-            initEGL(false);
++            initEGL(EGL_PLATFORM_KIND_DEVICE);
+         }
+     }
+ 
+@@ -359,7 +374,7 @@
+             if (!m_gbmDevice)
+                 RASSERT(false, "Couldn't open a gbm device");
+ 
+-            initEGL(true);
++            initEGL(EGL_PLATFORM_KIND_GBM);
+         }
+     }
+ 
+--- a/src/render/OpenGL.hpp
++++ b/src/render/OpenGL.hpp
+@@ -337,7 +337,8 @@
+         GLuint                  m_currentProgram;
+ 
+         void                    initDRMFormats();
+-        void                    initEGL(bool gbm);
++        enum eEGLPlatform : uint8_t { EGL_PLATFORM_KIND_DEVICE, EGL_PLATFORM_KIND_GBM, EGL_PLATFORM_KIND_SURFACELESS };
++        void                    initEGL(eEGLPlatform platform);
+         EGLDeviceEXT            eglDeviceFromDRMFD(int drmFD);
+ 
+         // for the final shader
+--- a/src/render/Renderbuffer.cpp
++++ b/src/render/Renderbuffer.cpp
+@@ -20,3 +20,7 @@
+ SP<IFramebuffer> IRenderbuffer::getFB() {
+     return m_framebuffer;
+ }
++
++void IRenderbuffer::readbackToBuffer(const CRegion& damage) {
++    ;
++}
+--- a/src/render/Renderbuffer.hpp
++++ b/src/render/Renderbuffer.hpp
+@@ -17,6 +17,9 @@
+         virtual void            bind()   = 0;
+         virtual void            unbind() = 0;
+ 
++        // CPU-backed (shm) output buffers: copy the rendered pixels in `damage` into the buffer's memory.
++        virtual void readbackToBuffer(const CRegion& damage);
++
+         WP<Aquamarine::IBuffer> m_hlBuffer;
+ 
+       protected:
+--- a/src/render/gl/GLRenderbuffer.cpp
++++ b/src/render/gl/GLRenderbuffer.cpp
+@@ -10,6 +10,7 @@
+ #include <hyprutils/signal/Signal.hpp>
+ 
+ #include <dlfcn.h>
++#include <hyprgraphics/egl/Egl.hpp>
+ 
+ using namespace Render::GL;
+ 
+@@ -34,6 +35,11 @@
+     CFramebufferBindingGuard bindings{g_pHyprOpenGL};
+     auto                     dma = buffer->dmabuf();
+ 
++    if (!dma.success && buffer->shm().success) {
++        initShm(buffer);
++        return;
++    }
++
+     m_image = g_pHyprOpenGL->createEGLImage(dma);
+     if (m_image == EGL_NO_IMAGE_KHR) {
+         LOG(Log::ERR, "rb: createEGLImage failed");
+@@ -71,3 +77,88 @@
+ void CGLRenderbuffer::unbind() {
+     GLFB(m_framebuffer)->unbind();
+ }
++
++void CGLRenderbuffer::initShm(SP<Aquamarine::IBuffer> buffer) {
++    // No way to import a CPU buffer as a render target: render into a GPU texture instead and
++    // read the damaged pixels back into the buffer after every frame (see readbackToBuffer).
++    const auto shm = buffer->shm();
++
++    m_shm         = true;
++    m_framebuffer = makeShared<CGLFramebuffer>("shm output buffer");
++    if (!m_framebuffer->alloc(shm.size.x, shm.size.y, shm.format)) {
++        LOG(Log::ERR, "rb: failed to allocate a framebuffer for a shm buffer");
++        return;
++    }
++
++    m_listeners.destroyBuffer = buffer->events.destroy.listen([this] { g_pHyprRenderer->onRenderbufferDestroy(this); });
++
++    m_good = true;
++}
++
++void CGLRenderbuffer::readbackToBuffer(const CRegion& damage) {
++    if (!m_shm || !m_good)
++        return;
++
++    if (!g_pHyprOpenGL->m_exts.EXT_read_format_bgra) {
++        static bool warned = false;
++        if (!std::exchange(warned, true))
++            LOG(Log::ERR, "shm output: GL_EXT_read_format_bgra is missing, can't read frames back");
++        return;
++    }
++
++    const auto buffer = m_hlBuffer.lock();
++    if (!buffer)
++        return;
++
++    const auto shm                = buffer->shm();
++    auto [pixelData, fmt, bufLen] = buffer->beginDataPtr(0);
++    const auto PFORMAT            = Hyprgraphics::Egl::getPixelFormatFromDRM(shm.format);
++    if (!pixelData || !PFORMAT || shm.stride <= 0) {
++        buffer->endDataPtr();
++        return;
++    }
++
++    CRegion region = damage.copy().intersect(CBox{{}, shm.size});
++    if (region.empty()) {
++        buffer->endDataPtr();
++        return;
++    }
++
++    // every glReadPixels is a GPU sync point with a fixed cost; don't pay it per tiny rect
++    if (region.getRects().size() > 4)
++        region = CRegion{region.getExtents()};
++
++    // same format selection as CGLFramebuffer::readPixels
++    static auto stripSwizzleAlpha = [](std::array<GLint, 4> arr) {
++        arr[3] = GL_ONE;
++        return arr;
++    };
++
++    int glFormat = PFORMAT->glFormat;
++    if (PFORMAT->swizzle.has_value()) {
++        if (stripSwizzleAlpha(*PFORMAT->swizzle) == stripSwizzleAlpha(Hyprgraphics::Egl::SWIZZLE_BGRA))
++            glFormat = GL_BGRA_EXT;
++        else
++            glFormat = GL_RGBA;
++    } else if (glFormat == GL_RGBA)
++        glFormat = GL_BGRA_EXT;
++
++    g_pHyprOpenGL->makeEGLCurrent();
++    CFramebufferBindingGuard bindings{g_pHyprOpenGL};
++    g_pHyprOpenGL->bindFramebuffer(GL_READ_FRAMEBUFFER, GLFB(m_framebuffer)->getFBID());
++    glPixelStorei(GL_PACK_ALIGNMENT, 1);
++    glPixelStorei(GL_PACK_ROW_LENGTH, shm.stride / 4);
++
++    region.forEachRect([&](const auto& rect) {
++        const int w = rect.x2 - rect.x1;
++        const int h = rect.y2 - rect.y1;
++        if (w <= 0 || h <= 0)
++            return;
++
++        glReadPixels(rect.x1, rect.y1, w, h, glFormat, PFORMAT->glType, pixelData + sc<size_t>(rect.y1) * shm.stride + sc<size_t>(rect.x1) * 4);
++    });
++
++    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
++    glPixelStorei(GL_PACK_ALIGNMENT, 4);
++    buffer->endDataPtr();
++}
+--- a/src/render/gl/GLRenderbuffer.hpp
++++ b/src/render/gl/GLRenderbuffer.hpp
+@@ -12,9 +12,13 @@
+ 
+         void bind() override;
+         void unbind() override;
++        void readbackToBuffer(const CRegion& damage) override;
+ 
+       private:
++        void   initShm(SP<Aquamarine::IBuffer> buffer);
++
+         void*  m_image = nullptr;
+         GLuint m_rbo   = 0;
++        bool   m_shm   = false;
+     };
+ }
