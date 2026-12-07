@@ -1,0 +1,35 @@
+name: fork launcher
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows/omarchy
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/omarchy
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - name: Prepare launcher and checksum
+        shell: pwsh
+        run: |
+          $source = "target/release/omarchy.exe"
+          $out = "target/release/omarchy.exe.sha256"
+          $hash = (Get-FileHash -Algorithm SHA256 $source).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath $out -Value "$hash  omarchy.exe" -Encoding ascii
+          & $source --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fork-launcher-x64
+          path: |
+            windows/omarchy/target/release/omarchy.exe
+            windows/omarchy/target/release/omarchy.exe.sha256
+          if-no-files-found: error
