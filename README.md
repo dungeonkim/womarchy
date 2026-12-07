@@ -1,7 +1,7 @@
 # Omarchy on WSL with full GUI and Graphics
 
 [![checks](https://github.com/sytelus/womarchy/actions/workflows/checks.yml/badge.svg)](https://github.com/sytelus/womarchy/actions/workflows/checks.yml)
-[![release](https://img.shields.io/github/v/release/sytelus/womarchy)](https://github.com/sytelus/womarchy/releases/latest)
+[![release](https://img.shields.io/github/v/release/dungeonkim/womarchy)](https://github.com/dungeonkim/womarchy/releases/latest)
 [![license](https://img.shields.io/github/license/sytelus/womarchy)](LICENSE)
 
 **Your [Omarchy](https://omarchy.org) desktop on Windows 11, one command away.** It runs in
@@ -17,7 +17,7 @@ prompt back.
 
 Windows 뷰어는 창 크기에 맞춰 데스크톱 해상도를 바꾸고, 첫 설정이 끝나면 데스크톱을 엽니다. 한국어 키보드를 선택하면 한글 입력기와 글꼴이 함께 설치됩니다. 오른쪽 Shift는 일반 Shift로, 오른쪽 Alt는 한/영 전환 키로 사용할 수 있습니다.
 
-아래 PowerShell 설치 명령은 원본 프로젝트의 릴리스를 설치합니다. 이 포크의 변경 사항을 사용하려면 Windows 실행기와 WSL 패키지를 이 소스에서 빌드하세요. [빌드 및 기존 WSL 업데이트 방법](docs/DEVELOPMENT.md#trying-a-change-quickly)
+아래 PowerShell 설치 명령은 **이 포크의 릴리스**를 사용합니다. 이 포크의 설치 파일이 아직 게시되지 않았다면 원본으로 대체하지 않고 중단합니다. 릴리스가 준비되기 전에는 Windows 실행기와 WSL 이미지를 이 소스에서 빌드하세요. [빌드 및 기존 WSL 업데이트 방법](docs/DEVELOPMENT.md#trying-a-change-quickly)
 
 **Snapdragon 등 Windows 11 ARM64 PC**에서는 이 포크를 복제한 뒤 ARM64용 실행기와 WSL 이미지를 준비하고 `.\install.ps1`을 실행하세요. 설치기는 Windows CPU를 확인해 `out/arm64`의 파일을 선택합니다. Adreno에서 GPU 가속이 작동하는지는 설치 후 Mesa 렌더러 이름으로 확인할 수 있습니다. [ARM64 설치 및 Adreno 확인](docs/DEVELOPMENT.md#windows-arm64)
 
@@ -41,8 +41,10 @@ Windows 뷰어는 창 크기에 맞춰 데스크톱 해상도를 바꾸고, 첫 
 Open **PowerShell** (no need to run it as administrator) and paste:
 
 ```powershell
-irm https://raw.githubusercontent.com/sytelus/womarchy/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/dungeonkim/womarchy/main/install.ps1 | iex
 ```
+
+**현재 이 포크에는 배포용 릴리스가 아직 없습니다.** [릴리스 페이지](https://github.com/dungeonkim/womarchy/releases)에 해당 아키텍처의 실행기, WSL 이미지 및 SHA-256 파일이 게시된 후 위 명령으로 설치할 수 있습니다. 그 전에는 [소스 빌드 안내](docs/DEVELOPMENT.md)를 따르세요. 설치기는 원본 릴리스로 대체하지 않습니다.
 
 The installer explains what it will do and asks before changing anything. It then:
 1. installs or updates WSL if needed;
