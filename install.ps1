@@ -6,7 +6,7 @@
     Run it from PowerShell (no administrator rights needed; Windows asks for them once if WSL itself
     has to be installed or updated):
 
-        irm https://raw.githubusercontent.com/sytelus/womarchy/main/install.ps1 | iex
+        irm https://raw.githubusercontent.com/dungeonkim/womarchy/main/install.ps1 | iex
 
     Before changing anything it explains what it will do and asks for confirmation:
       1. WSL: installs it, or updates it to the tested version or newer, if needed. This affects all
@@ -39,7 +39,7 @@ param(
 # stderr output of a redirected native command into a terminating error.
 $ErrorActionPreference = "Continue"
 $TestedWsl = [version]"3.0.1"   # the WSL version Omarchy is developed and tested on
-$Docs = "https://github.com/sytelus/womarchy/blob/main/docs/TROUBLESHOOTING.md"
+$Docs = "https://github.com/dungeonkim/womarchy/blob/main/docs/TROUBLESHOOTING.md"
 
 function Say($text, $color = "Gray") { Write-Host $text -ForegroundColor $color }
 function Stop-Install($text) {
@@ -105,7 +105,7 @@ if ($build -lt 22000) {
 # Win32_Processor describes the hardware even when PowerShell is running under emulation.
 $cpu = Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop | Select-Object -First 1
 switch ($cpu.Architecture) {
-    9  { $Release = "https://github.com/sytelus/womarchy/releases/latest/download"; $exeAsset = "omarchy.exe"; $imageAsset = "Omarchy.wsl" }
+    9  { $Release = "https://github.com/dungeonkim/womarchy/releases/latest/download"; $exeAsset = "omarchy.exe"; $imageAsset = "Omarchy.wsl" }
     12 { $Release = "https://github.com/dungeonkim/womarchy/releases/latest/download"; $exeAsset = "omarchy-arm64.exe"; $imageAsset = "Omarchy-arm64.wsl" }
     default { Stop-Install "Unsupported Windows processor architecture: $($cpu.Architecture)." }
 }
@@ -151,15 +151,14 @@ if (-not $Yes) {
     if ($answer -notmatch '^(y|yes)$') { Say "Nothing was changed."; return }
 }
 
-if ($cpu.Architecture -eq 12) {
-    $downloads = @()
-    if (-not $Exe) { $downloads += "$Release/$exeAsset", "$Release/$exeAsset.sha256" }
-    if (-not $existing -and $Image -eq "$Release/$imageAsset") { $downloads += $Image, "$Image.sha256" }
-    foreach ($url in $downloads) {
-        & curl.exe -fsIL --proto "=https" -o NUL $url
-        if ($LASTEXITCODE -ne 0) {
-            Stop-Install "Cannot fetch the ARM64 release asset $url. Build the local ARM64 bundle as described in docs/DEVELOPMENT.md, then rerun install.ps1."
-        }
+# Check fork release assets before installing or updating WSL, on both architectures.
+$downloads = @()
+if (-not $Exe) { $downloads += "$Release/$exeAsset", "$Release/$exeAsset.sha256" }
+if (-not $existing -and $Image -eq "$Release/$imageAsset") { $downloads += $Image, "$Image.sha256" }
+foreach ($url in $downloads) {
+    & curl.exe -fsIL --proto "=https" -o NUL $url
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Install "Cannot fetch the fork release asset $url. No upstream fallback is used. See https://github.com/dungeonkim/womarchy/blob/main/docs/DEVELOPMENT.md for local builds and rerun install.ps1 with -Exe and -Image."
     }
 }
 
