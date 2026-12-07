@@ -11,9 +11,10 @@
     Before changing anything it explains what it will do and asks for confirmation:
       1. WSL: installs it, or updates it to the tested version or newer, if needed. This affects all
          your WSL distros (they keep their files), restarts WSL, and may need a Windows restart.
-      2. Downloads omarchy.exe and the Omarchy WSL image (about 1.7 GB) from the latest release.
+      2. Downloads the fork launcher and the original Womarchy x64 image (about 1.7 GB).
       3. Runs `omarchy install`: imports the image as a new WSL distro named "Omarchy", asks you to pick
          a user name and password, and adds a Start menu entry and the `omarchy` command.
+      4. On a fresh install, runs Omarchy's normal interactive update and Korean input setup.
     Undo everything with:  omarchy uninstall
 
 .PARAMETER Distro
@@ -26,13 +27,19 @@
     Don't ask for confirmation.
 .PARAMETER NoLauncher
     Install only the distro: no Start menu entry, PATH entry or copy of omarchy.exe (for testing).
+.PARAMETER PostSetup
+    Run the official updater and configure Korean input on an existing distro too.
+.PARAMETER SkipPostSetup
+    Only install the launcher and image; skip the interactive Omarchy update and Korean input setup.
 #>
 param(
     [string]$Distro = "Omarchy",
     [string]$Image = "",
     [string]$Exe = "",
     [switch]$Yes,
-    [switch]$NoLauncher
+    [switch]$NoLauncher,
+    [switch]$PostSetup,
+    [switch]$SkipPostSetup
 )
 
 # Native commands are checked through $LASTEXITCODE; with "Stop", Windows PowerShell 5.1 would turn any
@@ -105,8 +112,8 @@ if ($build -lt 22000) {
 # Win32_Processor describes the hardware even when PowerShell is running under emulation.
 $cpu = Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop | Select-Object -First 1
 switch ($cpu.Architecture) {
-    9  { $Release = "https://github.com/dungeonkim/womarchy/releases/latest/download"; $exeAsset = "omarchy.exe"; $imageAsset = "Omarchy.wsl" }
-    12 { $Release = "https://github.com/dungeonkim/womarchy/releases/latest/download"; $exeAsset = "omarchy-arm64.exe"; $imageAsset = "Omarchy-arm64.wsl" }
+    9  { $Release = "https://github.com/dungeonkim/womarchy/releases/latest/download"; $ImageRelease = "https://github.com/sytelus/womarchy/releases/download/v0.2.0"; $exeAsset = "omarchy.exe"; $imageAsset = "Omarchy.wsl" }
+    12 { $Release = "https://github.com/dungeonkim/womarchy/releases/latest/download"; $ImageRelease = $Release; $exeAsset = "omarchy-arm64.exe"; $imageAsset = "Omarchy-arm64.wsl" }
     default { Stop-Install "Unsupported Windows processor architecture: $($cpu.Architecture)." }
 }
 if ($cpu.Architecture -eq 12 -and $PSScriptRoot) {
@@ -128,15 +135,21 @@ if (-not $wsl) {
 # Re-running the installer over an existing install keeps the distro and only updates omarchy.exe and
 # its shortcuts (`omarchy install` skips the image when the distro exists).
 $existing = $wsl -and (Test-Distro $Distro)
+if ($PostSetup -and $SkipPostSetup) { Stop-Install "Choose either -PostSetup or -SkipPostSetup, not both." }
+$doPostSetup = -not $SkipPostSetup -and ($PostSetup -or (-not $existing -and -not $NoLauncher))
 if (-not $Exe) { $steps += "Download $exeAsset from $Release." }
 if ($existing) {
     $steps += "Keep your existing '$Distro' distro as it is, and update omarchy.exe, the Start menu entry and the 'omarchy' command. (To update the Linux side, run 'omarchy update'.)"
 } else {
     if (-not $Image) {
-        $Image = "$Release/$imageAsset"
-        $steps += "Download $imageAsset from $Release."
+        $Image = "$ImageRelease/$imageAsset"
+        $steps += "Download $imageAsset from $ImageRelease."
     }
     $steps += "Create a new WSL distro named '$Distro' (your other WSL distros are not touched), ask you for a user name and password, and add 'Omarchy' to the Start menu and the 'omarchy' command."
+}
+
+if ($doPostSetup) {
+    $steps += "Run Omarchy's official interactive update in the selected distro, then enable Korean (Hangul) input with Omarchy's setup command. The updater may ask for your Linux password."
 }
 
 if ($wsl) { Say "WSL $wsl is installed." }
@@ -154,11 +167,11 @@ if (-not $Yes) {
 # Check fork release assets before installing or updating WSL, on both architectures.
 $downloads = @()
 if (-not $Exe) { $downloads += "$Release/$exeAsset", "$Release/$exeAsset.sha256" }
-if (-not $existing -and $Image -eq "$Release/$imageAsset") { $downloads += $Image, "$Image.sha256" }
+if (-not $existing -and $Image -eq "$ImageRelease/$imageAsset") { $downloads += $Image, "$Image.sha256" }
 foreach ($url in $downloads) {
     & curl.exe -fsIL --proto "=https" -o NUL $url
     if ($LASTEXITCODE -ne 0) {
-        Stop-Install "Cannot fetch the fork release asset $url. No upstream fallback is used. See https://github.com/dungeonkim/womarchy/blob/main/docs/DEVELOPMENT.md for local builds and rerun install.ps1 with -Exe and -Image."
+        Stop-Install "Cannot fetch the required release asset $url. The x64 image is pinned to upstream v0.2.0; ARM64 needs a separate native image. See https://github.com/dungeonkim/womarchy/blob/main/docs/DEVELOPMENT.md for local builds and rerun install.ps1 with -Exe and -Image."
     }
 }
 
@@ -208,6 +221,24 @@ try {
     if ($NoLauncher) { $installArgs += "--no-launcher" }
     & (Join-Path $work "omarchy.exe") @installArgs
     if ($LASTEXITCODE -ne 0) { Stop-Install "omarchy install failed (exit code $LASTEXITCODE)." }
+
+    if ($doPostSetup) {
+        Say "`nRunning Omarchy's official update ..." Cyan
+        $updateArgs = @("update", "--distro", $Distro)
+        # The original updater keeps its interactive questions and rollback protections.
+        & (Join-Path $work "omarchy.exe") @updateArgs
+        if ($LASTEXITCODE -ne 0) {
+            Say "Omarchy is installed, but the update failed or was cancelled. No Korean input changes were made; retry with -PostSetup after resolving the update." Red
+            throw "Omarchy post-install update did not complete."
+        }
+        Say "`nEnabling Korean input ..." Cyan
+        & wsl.exe -d $Distro --cd '~' --exec bash -lc 'command -v omarchy-setup-input >/dev/null && omarchy-setup-input hangul && pacman -Q fcitx5-hangul'
+        if ($LASTEXITCODE -ne 0) {
+            Say "Omarchy is installed and updated, but Hangul setup did not complete. The official setup command requires a compatible Omarchy version. Retry in the distro with: omarchy setup input hangul" Red
+            throw "Omarchy Korean input setup did not complete."
+        }
+        Say "Korean input is enabled. Use the Korean input key or Super+I; Windows Korean keyboards may send Hangul on Right Alt." Green
+    }
 } finally {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
