@@ -13,11 +13,11 @@ prompt back.
 
 ## 이 포크에서 달라진 점
 
-이 포크 소스에는 Omarchy 4.6.0 대상 WSL용 Hyprland와 Aquamarine 빌드가 포함되어 있습니다. 일반 설치는 아래 하이브리드 방식으로 원작자의 WSL 이미지를 사용합니다. `womarchy-wsl-display` 버전은 빌드 대상 Omarchy 안정판을 따릅니다. 설치 버전은 PowerShell에서 `wsl -d Omarchy -- pacman -Q omarchy womarchy-wsl-display`로 확인할 수 있습니다. [안정판 빌드와 업데이트](docs/DEVELOPMENT.md#안정판-빌드와-업데이트)
+이 포크 소스에는 Omarchy 4.6.0 대상 WSL용 Hyprland와 Aquamarine 빌드가 포함되어 있습니다. 일반 설치는 아래 하이브리드 방식으로 원작자의 WSL 이미지를 사용합니다. `womarchy-wsl-display` 버전은 빌드 대상 Omarchy 안정판을 따릅니다. 포크 전용 Linux 패키지를 설치한 경우 PowerShell에서 `wsl -d Omarchy -- pacman -Q omarchy womarchy-wsl-display`로 버전을 확인할 수 있습니다. [안정판 빌드와 업데이트](docs/DEVELOPMENT.md#안정판-빌드와-업데이트)
 
 Windows 뷰어는 창 크기에 맞춰 데스크톱 해상도를 바꾸고, 첫 설정이 끝나면 데스크톱을 엽니다. 공식 Omarchy 한글 입력 설정을 사용합니다. 오른쪽 Shift는 일반 Shift로 전달하고, Windows의 한국어 전환 키 이벤트를 Linux Hangul 키로 전달합니다.
 
-일반 x64 설치는 **이 포크에서 빌드한 Windows 실행기**와 **원작자의 서명 검증된 WSL 이미지**를 조합합니다. 설치 후 Omarchy 공식 업데이트를 실행하고 한국어 입력을 설정합니다. 이 포크에서 별도로 개발한 Linux 패키지는 일반 설치에 포함되지 않습니다. [빌드 및 기존 WSL 업데이트 방법](docs/DEVELOPMENT.md#trying-a-change-quickly)
+일반 x64 설치는 **이 포크에서 빌드한 Windows 실행기**와 **원작자의 체크섬 검증된 WSL 이미지**를 조합합니다. 설치 후 Omarchy 공식 업데이트를 실행하고 한국어 입력을 설정합니다. 이 포크에서 별도로 개발한 Linux 패키지는 일반 설치에 포함되지 않습니다. [빌드 및 기존 WSL 업데이트 방법](docs/DEVELOPMENT.md#trying-a-change-quickly)
 
 **Snapdragon 등 Windows 11 ARM64 PC**에서는 이 포크를 복제한 뒤 ARM64용 실행기와 WSL 이미지를 준비하고 `.\install.ps1`을 실행하세요. 설치기는 Windows CPU를 확인해 `out/arm64`의 파일을 선택합니다. Adreno에서 GPU 가속이 작동하는지는 설치 후 Mesa 렌더러 이름으로 확인할 수 있습니다. [ARM64 설치 및 Adreno 확인](docs/DEVELOPMENT.md#windows-arm64)
 
