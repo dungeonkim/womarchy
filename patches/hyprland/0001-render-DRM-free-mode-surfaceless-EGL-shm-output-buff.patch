@@ -151,6 +151,22 @@ index baee1ad..bc50fb8 100644
          }
      }
  
+@@ -517,6 +532,15 @@ void CHyprOpenGLImpl::initDRMFormats() {
+     if (DISABLE_MODS)
+         Log::logger->log(Log::WARN, "HYPRLAND_EGL_NO_MODIFIERS set, disabling modifiers");
+ 
++    if (m_drmFD < 0) {
++        // DRM-free mode (e.g. WSL2 surfaceless EGL): no dmabuf formats exist, so FP16 support
++        // depends only on GL_EXT_color_buffer_half_float for internal GL textures.
++        m_fp16Supported = m_exts.EXT_color_buffer_half_float;
++        if (!m_fp16Supported)
++            Log::logger->log(Log::WARN, "Your GPU does not support rendering to FP16 buffers, some effects and CM settings might be unavailable.");
++        return;
++    }
++
+     if (!m_exts.EXT_image_dma_buf_import) {
+         Log::logger->log(Log::ERR, "EGL: No dmabuf import, DMABufs will not work.");
+         return;
 diff --git a/src/render/OpenGL.hpp b/src/render/OpenGL.hpp
 index fc0e345..582a960 100644
 --- a/src/render/OpenGL.hpp
