@@ -93,7 +93,7 @@ sha256sums=('34dbec0738ab88c8228caf89385662688ab1601ea58fbe5c60a6b6ab383db46d'
             '7ebff4c4e62f37af181d4bf6397e28b2eeca77ab1cc620af3a466a969f859621')
 
 source+=(womarchy-wsl.patch)
-sha256sums+=(64da3a64cfd3806bfd4207034e6a553d43f7b49422d84a7154e2668ba449a4f2)
+sha256sums+=(ae0e22d8b475dc7c7f794474b9d369a34a3910d0dd670798a7cc57807d12fd2a)
 
 prepare() {
 	ln -sf hyprland-source "$_archive"
